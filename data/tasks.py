@@ -8,9 +8,9 @@ from django.core.exceptions import ObjectDoesNotExist
 from .models import EconomicEvent
 from .models import Candle, Instrument
 
-from .services.twelvedata import TwelveDataService
-from .services.candle_saver import validate_candles_for_db
-from .services.twelvedata_aggregator import aggregate_candles
+from .services.factory import DataServiceFactory
+from .services.utils.candle_saver import validate_candles_for_db
+from .services.aggregators.candle_aggregator import aggregate_candles
 from .services.calendar import get_economic_calendar, BiquoteError
 
 
@@ -37,7 +37,7 @@ def save_realtime_candle(symbol, timeframe, candle_data):
     Принимает код инструмента, таймфрейм и словарь с полями: open, high, low, close, time.
     """
     try:
-        instrument = Instrument.objects.filter(code=symbol).first()
+        instrument = Instrument.objects.filter(biquote_symbol=symbol).first()
         if not instrument:
             logger.error(f"Инструмент {symbol} не найден в БД")
             return
@@ -68,7 +68,7 @@ def save_realtime_candle(symbol, timeframe, candle_data):
 
 
 
-#блок получения и сохранения в бд семи-реалтайм свечей с TwelvData api запросами раз в 5 минут(запасной источник реалтайм свечей)
+#блок получения и сохранения в бд семи-реалтайм свечей с TwelveData api запросами раз в 5 минут(запасной источник реалтайм свечей)
 @shared_task
 def update_realtime_all_candles():
     """
@@ -95,7 +95,7 @@ def update_realtime_all_candles():
 
         logger.info(f'Успешно обновились все свечи {instrument}')
 
-def update_realtime_5m_candles(symbol):
+def update_realtime_5m_candles(code):
     """
     Обновляет и записывает в бд реалтайм 5м свечу.
     Принимает код инструмента.
@@ -106,9 +106,9 @@ def update_realtime_5m_candles(symbol):
     end_date_str = now.strftime('%Y-%m-%d %H:%M:%S')
 
     try:
-        instrument = Instrument.objects.get(code=symbol, is_active=True)
+        instrument = Instrument.objects.get(code=code, is_active=True)
     except ObjectDoesNotExist:
-        raise UpdateRealtime5mCandlesError(f'Инструмент {symbol} не найден или неактивен')
+        raise UpdateRealtime5mCandlesError(f'Инструмент {code} не найден или неактивен')
 
     last_5m_candle = Candle.objects.filter(instrument=instrument, timeframe=timeframe).order_by('-datetime').first()
     if last_5m_candle and last_5m_candle.datetime < now:
@@ -116,23 +116,20 @@ def update_realtime_5m_candles(symbol):
     else:
         start_date = (now - timedelta(hours=1)).strftime('%Y-%m-%d %H:%M:%S')
 
-    api_symbol = instrument.twelvedata_symbol or instrument.code
-
-    twelve_data = TwelveDataService()
+    service = DataServiceFactory.get_history_service()
     try:
-        new_5m_candles = twelve_data.get_candles(
-            symbol=api_symbol,
-            interval=timeframe,
-            start_date=start_date,
-            end_date=end_date_str,
-            outputsize=5000
+        new_5m_candles = service.get_history(
+            instrument=instrument,
+            timeframe=timeframe,
+            from_date=start_date,
+            to_date=end_date_str,
         )
     except Exception as e:
-        raise UpdateRealtime5mCandlesError(f"Ошибка API при получении 5m для {symbol}: {e}") from e
+        raise UpdateRealtime5mCandlesError(f"Ошибка API при получении 5m для {code}: {e}") from e
 
     validated_candles = validate_candles_for_db(
         candles=new_5m_candles,
-        symbol=symbol,
+        code=code,
         interval=timeframe
     )
     if validated_candles:

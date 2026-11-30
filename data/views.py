@@ -19,10 +19,10 @@ from calendar import timegm
 from django.utils.dateparse import parse_datetime, parse_date
 from dateutil.relativedelta import relativedelta
 
-from .models import Candle, Instrument, EconomicEvent
-from .serializers import CandleSerializer, InstrumentSerializer, EconomicEventSerializer
-from .services.twelvedata import TwelveDataService
-from .services.indicators import calculate_rsi, calculate_ema, calculate_sma, calculate_macd
+from data.models import Candle, Instrument, EconomicEvent
+from data.serializers import CandleSerializer, InstrumentSerializer, EconomicEventSerializer
+from data.services.indicators import calculate_rsi, calculate_ema, calculate_sma, calculate_macd
+from data.services.factory import DataServiceFactory
 
 
 INDICATORS_MAP = {
@@ -174,11 +174,14 @@ class InstrumentView(ReadOnlyModelViewSet):
         if instruments is not None:
             data_list = []
             for instrument in instruments:
-                twelve_data = TwelveDataService()
-
-                api_symbol = instrument.twelvedata_symbol or instrument.code
-                data = twelve_data.get_instrument_changes(symbol=api_symbol)
-                data_list.append(data)
+                try:
+                    service = DataServiceFactory.get_summary_service(instrument)
+                    data = service.get_summary(instrument)
+                    if data:
+                        data_list.append(data)
+                except ValueError as e:
+                    logger.error(f"Нет источника сводки для {instrument.code}: {e}")
+                    continue
 
         cache.set(cache_key, data_list, timeout=60)
 

@@ -2,7 +2,7 @@ from django.test import TestCase
 from unittest.mock import patch, Mock
 from datetime import datetime, timedelta
 
-from ..services.twelvedata import TwelveDataService, TwelveDataRateLimitError
+from ..services.twelvedata.twelvedata import TwelveDataService, TwelveDataRateLimitError
 
 
 class TwelveDataServiceTests(TestCase):

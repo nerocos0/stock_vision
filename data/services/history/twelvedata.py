@@ -4,6 +4,8 @@ from datetime import datetime, timedelta
 from dateutil.relativedelta import relativedelta
 
 from django.conf import settings
+from data.services.history.base import HistoryService
+from data.services.utils.pagination import fetch_all_pages
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +27,7 @@ class TwelveDataRateLimitError(TwelveDataError):
     """Превышен лимит запросов."""
 
 
-class TwelveDataService:
+class TwelveDataService(HistoryService):
 
     #Нужно понять, что start_date это нижняя граница нужного промежутка времени, соответственно end_date это верхняя граница(то есть свеча, новее start_date),
     #но при этом данные отдаются от новым к старым, то есть от end_date к start_date.
@@ -66,25 +68,16 @@ class TwelveDataService:
         lower_bound = datetime.strptime(lower_bound, '%Y-%m-%d %H:%M:%S')
         step_skip = self._step_for_interval(interval)
 
-        while current_upper_bound>lower_bound:
-            candles = self.get_candles(
-                symbol = symbol,
-                interval = interval,
-                start_date = lower_bound,
-                end_date = current_upper_bound,
-                outputsize=5000,
-            )
-            if not candles:
-                break
-            
-            all_candles.extend(candles)
-
-            if len(candles)<5000:
-                break
-            
-            oldest_datetime_str = candles[-1]['datetime']
-            oldest_datetime_dt = datetime.strptime(oldest_datetime_str, '%Y-%m-%d %H:%M:%S')
-            current_upper_bound = oldest_datetime_dt-step_skip
+        all_candles = fetch_all_pages(
+            fetch_page=self.get_candles,
+            symbol=symbol,
+            interval=interval,
+            lower_bound=lower_bound,
+            upper_bound=current_upper_bound,
+            step=step_skip,
+            limit=5000
+        )
+        
         return all_candles
 
     def _step_for_interval(self, interval):
@@ -92,37 +85,11 @@ class TwelveDataService:
             raise ValueError(f'Неизвестный таймфрейм: {interval}')
         return INTERVAL_TO_DELTA[interval]
 
-    def get_instrument_changes(self, symbol):
-        url = f"{self.BASE_URL}/quote"
-        params = {
-            'apikey': self.api_key,
-            'symbol': symbol,
-        }
-
-        try:
-            response = requests.get(url, params, timeout=10)
-            response.raise_for_status()
-            data = response.json()
-        except requests.exceptions.SSLError as e:
-            logger.error(f"SSL ошибка при запросе к Twelve Data ({symbol}): {e}")
-            return None
-        except requests.exceptions.Timeout:
-            logger.error(f"Таймаут при запросе к Twelve Data ({symbol})")
-            return None
-        except requests.exceptions.RequestException as e:
-            logger.error(f"Сетевая ошибка при запросе к Twelve Data ({symbol}): {e}")
-            return None
-
-        if data.get('status') != 'error':
-            return {
-                'code': data['symbol'].replace('/', ''),
-                'name': data['name'],
-                'close': data['close'],
-                'change': data['change'],
-                'percent_change': data['percent_change'],
-            }
-        else:
-            message = data.get('message', 'Неизвестная ошибка получения данных с TwelveData')
-            if 'run out of API credits' in message or 'limit' in message.lower():
-                raise TwelveDataRateLimitError(message)
-            raise TwelveDataError(message)
+    def get_history(self, instrument, timeframe, from_date, to_date):
+        """Возвращает исторические свечи одного таймфрейма для инструмента из Twelve Data."""
+        return self.get_all_candles(
+            symbol=instrument.twelvedata_symbol,
+            interval=timeframe,
+            lower_bound=from_date,
+            upper_bound=to_date
+        )      

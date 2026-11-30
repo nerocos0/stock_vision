@@ -2,7 +2,7 @@ import json
 import pytest
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
-from data.services.biquote_aggregator import CandleAggregator
+from data.services.aggregators.tick_aggregator import CandleAggregator
 
 
 @pytest.fixture

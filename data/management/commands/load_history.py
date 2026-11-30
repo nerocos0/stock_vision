@@ -2,9 +2,9 @@ from django.core.management.base import BaseCommand
 from datetime import datetime
 from dateutil.relativedelta import relativedelta
 
-from data.services.twelvedata import TwelveDataService
-from data.services.candle_saver import validate_candles_for_db
-from data.models import Candle
+from data.services.factory import DataServiceFactory
+from data.services.utils.candle_saver import validate_candles_for_db
+from data.models import Candle, Instrument
 
 
 DEPTHS = {
@@ -21,20 +21,28 @@ class Command(BaseCommand):
     help = 'Загрузка определенной истории графика одного инструмента'
 
     def add_arguments(self, parser):
-        parser.add_argument('--symbol', type=str, required=True, help='Символ инструмента (например, GBP/USD)')
+        parser.add_argument('--code', type=str, required=True, help='Код инструмента (например, GBPUSD)')
 
-    def get_valid_candles(self, api_symbol, interval, lower_bound, upper_bound):
-        twelve_data = TwelveDataService()
-        candles = twelve_data.get_all_candles(api_symbol, interval, lower_bound, upper_bound)
+    def get_valid_candles(self, code, interval, lower_bound, upper_bound):
+        try:
+            instrument = Instrument.objects.get(code=code)
+        except Instrument.DoesNotExist:
+            self.stdout.write(self.style.ERROR(f'❌ Инструмент с кодом {code} не найден в базе данных.'))
+            return   
+             
+        service = DataServiceFactory.get_history_service(instrument)
+        candles = service.get_history(instrument, interval, lower_bound, upper_bound)
+        
         validated_candles = validate_candles_for_db(
             candles=candles,
-            symbol=api_symbol.replace('/', ''),
+            code=code,
             interval=interval
         )
         return validated_candles
 
     def handle(self, *args, **options):
-        symbol = options['symbol']
+        code = options['code']
+
         now = datetime.now()
         now_str = datetime.strftime(now, '%Y-%m-%d %H:%M:%S')
         all_candles_model_list = []
@@ -42,11 +50,11 @@ class Command(BaseCommand):
             lower_bound_dt = now - depth
             lower_bound_str = datetime.strftime(lower_bound_dt, '%Y-%m-%d %H:%M:%S')
             all_candles_model_list.extend(self.get_valid_candles(
-                api_symbol=symbol,
+                code=code,
                 interval=interval,
                 lower_bound=lower_bound_str,
                 upper_bound=now_str
             ))
         Candle.objects.bulk_create(all_candles_model_list, ignore_conflicts=True)
 
-        self.stdout.write(self.style.SUCCESS(f'✅ {symbol}: загружено {len(all_candles_model_list)} свечей'))
+        self.stdout.write(self.style.SUCCESS(f'✅ {code}: загружено {len(all_candles_model_list)} свечей'))

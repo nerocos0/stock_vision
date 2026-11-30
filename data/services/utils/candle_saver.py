@@ -14,8 +14,8 @@ INTERVAL_DATE_FORMAT = {
 }
 
 
-def validate_candles_for_db(candles, symbol, interval):
-    instrument = Instrument.objects.get(code=symbol)    
+def validate_candles_for_db(candles, code, interval):
+    instrument = Instrument.objects.get(code=code)
     models_list = []
     for candle in candles:
         dt = candle['datetime']

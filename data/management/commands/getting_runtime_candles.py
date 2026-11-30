@@ -6,7 +6,7 @@ from django.core.management.base import BaseCommand
 from pysignalr.client import SignalRClient
 from pysignalr.exceptions import NegotiationFailure
 
-from data.services.biquote_aggregator import CandleAggregator
+from data.services.aggregators.tick_aggregator import CandleAggregator
 from data.models import Instrument
 
 logger = logging.getLogger(__name__)
@@ -30,13 +30,17 @@ class Command(BaseCommand):
         if not symbols:
             logger.error('Нет активных инструментов в БД')
             return
+        
+        symbol_map = dict(
+            Instrument.objects.filter(is_active=True).values_list('biquote_symbol', 'code')
+        )        
                 
         try:
-            asyncio.run(self.run_aggregator(symbols))
+            asyncio.run(self.run_aggregator(symbols, symbol_map))
         except KeyboardInterrupt:
             self.stdout.write(self.style.WARNING('Остановлено пользователем.'))
 
-    async def run_aggregator(self, symbols):
+    async def run_aggregator(self, symbols, symbol_map):
         redis_client = redis.Redis(
             host=os.getenv('REDIS_HOST', 'localhost'),
             port=6379,
@@ -56,6 +60,9 @@ class Command(BaseCommand):
         async def on_tick(tick_data):
             for tick in tick_data:
                 try:
+                    biquote_symbol = tick['symbol']
+                    symbol = symbol_map.get(biquote_symbol, biquote_symbol)
+                    tick['symbol'] = symbol
                     await aggregator.on_tick(tick)
                 except Exception as e:
                     logger.error(f"ОШИБКА В АГРЕГАТОРЕ: {type(e).__name__}: {e}")
