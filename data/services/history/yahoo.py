@@ -1,10 +1,11 @@
+import time
 import logging
+import pandas as pd
 import yfinance as yf
 from curl_cffi import requests as curl_requests
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from data.services.history.base import HistoryService
-from data.services.aggregators.candle_aggregator import aggregate_candles
 
 logger = logging.getLogger(__name__)
 
@@ -24,14 +25,7 @@ class YahooError(Exception):
 
 
 class YahooService(HistoryService):
-    def __init__(self):
-        self.session = curl_requests.Session(impersonate="chrome")
-
     def get_history(self, instrument, timeframe, from_date, to_date):
-        """
-        Возвращает исторические свечи одного таймфрейма для инструмента из Yahoo Finance.
-        """
-
         symbol = instrument.yahoo_symbol
         if not symbol:
             raise YahooError(f"У инструмента {instrument.code} нет yahoo_symbol")
@@ -44,14 +38,31 @@ class YahooService(HistoryService):
             from_date = datetime.fromisoformat(from_date.replace('Z', '+00:00'))
         if isinstance(to_date, str):
             to_date = datetime.fromisoformat(to_date.replace('Z', '+00:00'))
-        start = from_date.strftime('%Y-%m-%d')
-        end = to_date.strftime('%Y-%m-%d')
 
+        if timeframe in ('5min', '1h', '4h'):
+            max_from = to_date - timedelta(days=700)
+            if from_date < max_from:
+                from_date = max_from
+
+        time.sleep(3)
+
+        session = curl_requests.Session(impersonate="chrome")
+        
         try:
-            ticker = yf.Ticker(symbol, session=self.session)
-            df = ticker.history(start=start, end=end, interval=yahoo_interval)
+            ticker = yf.Ticker(symbol, session=session)
+
+            if timeframe == '1day':
+                start = (to_date - timedelta(days=365 * 5)).strftime('%Y-%m-%d')
+                end = to_date.strftime('%Y-%m-%d')
+                df = ticker.history(start=start, end=end, interval='1d')
+            else:
+                start = from_date.strftime('%Y-%m-%d')
+                end = to_date.strftime('%Y-%m-%d')
+                df = ticker.history(start=start, end=end, interval=yahoo_interval)
         except Exception as e:
             raise YahooError(f"Ошибка запроса к Yahoo: {e}")
+        finally:
+            session.close()
 
         if df.empty:
             return []
@@ -67,6 +78,9 @@ class YahooService(HistoryService):
             })
 
         if timeframe == '4h':
-            result = aggregate_candles(result, '4h')
+            df = pd.DataFrame(result).set_index('datetime')
+            agg_rules = {'open': 'first', 'high': 'max', 'low': 'min', 'close': 'last'}
+            df_4h = df.resample('4h').agg(agg_rules).dropna()
+            result = df_4h.reset_index().to_dict('records')
 
         return result
