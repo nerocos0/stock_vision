@@ -1,5 +1,7 @@
 import logging
 import pandas as pd
+from datetime import timezone
+
 from data.services.history.base import HistoryService
 
 logger = logging.getLogger(__name__)
@@ -45,6 +47,13 @@ class CompositeHistoryService(HistoryService):
 
         if not primary_candles:
             return secondary_candles
+
+        for c in primary_candles:
+            if c['datetime'].tzinfo is None:
+                c['datetime'] = c['datetime'].replace(tzinfo=timezone.utc)
+        for c in secondary_candles:
+            if c['datetime'].tzinfo is None:
+                c['datetime'] = c['datetime'].replace(tzinfo=timezone.utc)        
 
         df_primary = pd.DataFrame(primary_candles).set_index('datetime')
         df_secondary = pd.DataFrame(secondary_candles).set_index('datetime')

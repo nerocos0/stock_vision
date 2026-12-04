@@ -67,6 +67,21 @@ class YahooService(HistoryService):
         if df.empty:
             return []
 
+        # схлопываем 1d свечи одного дня в одну свечу, чтобы не было дубликатов
+        if timeframe == '1day':
+            if df.index.tz is not None:
+                df.index = df.index.tz_localize(None)
+            
+            df = df.groupby(df.index.date).agg({
+                'Open': 'first',
+                'High': 'max',
+                'Low': 'min',
+                'Close': 'last',
+                'Volume': 'sum'
+            })
+            
+            df.index = pd.to_datetime(df.index)
+
         result = []
         for index, row in df.iterrows():
             result.append({
