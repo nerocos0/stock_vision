@@ -44,7 +44,18 @@
 </div>
 
 <div class="chart-layout">
-    <div id="chart-container"></div>
+    <div id="chart-container">
+        <div id="drawing-toolbar" class="drawing-toolbar">
+            <button class="dt-btn active" data-tool="cursor" title="Режим выбора (Esc)">↖</button>
+            <button class="dt-btn" data-tool="hline" title="Горизонтальная линия">─</button>
+            <button class="dt-btn" data-tool="trend" title="Трендовая линия">╱</button>
+            <button class="dt-btn" data-tool="rect" title="Прямоугольник">▭</button>
+            <div class="dt-sep"></div>
+            <button class="dt-btn" id="dt-delete" title="Удалить выбранное (Delete)">🗑</button>
+            <button class="dt-btn" id="dt-clear" title="Очистить всю разметку">✕</button>
+        </div>
+        <canvas id="drawing-canvas" class="drawing-canvas"></canvas>
+    </div>
     <div class="resizer" id="dragMe"></div>
     <aside class="sidebar" id="watchlist-sidebar">
         <div class="sidebar-header">

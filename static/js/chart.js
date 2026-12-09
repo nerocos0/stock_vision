@@ -1,6 +1,7 @@
 import { fetchInstruments, fetchCandles, fetchCurrentCandle, fetchIndicator, addFavorite, removeFavorite, fetchFavorites, fetchSummary, reorderFavorites } from './api.js';
 import { initAuthUI } from './auth.js';
 import { showToast, toUnixSeconds } from './utils.js';
+import { createDrawingLayer } from './drawings.js';
 
 // ==========================================
 // 1. КОНСТАНТЫ И СОСТОЯНИЕ (STATE)
@@ -108,6 +109,18 @@ const SERIES_MAP = {
 };
 
 updateOscillatorScales();
+
+// ==========================================
+// СЛОЙ РИСОВАНИЯ (разметка поверх графика)
+// ==========================================
+const drawingLayer = createDrawingLayer({
+    chart,
+    series: candleSeries,
+    container: chartContainer,
+    canvas: document.getElementById('drawing-canvas'),
+    toolbar: document.getElementById('drawing-toolbar'),
+    scope: () => `${state.symbol}|${state.timeframe}`,
+});
 
 // ============================================
 // 4. WEBSOCKET ДЛЯ REAL-TIME СВЕЧЕЙ
@@ -242,6 +255,9 @@ async function updateChart() {
         candleSeries.setData(allCandles);
         lastBarTime = allCandles.length > 0 ? allCandles[allCandles.length - 1].time : 0;
 
+        // Загружаем разметку для нового symbol+timeframe
+        drawingLayer?.reload();
+
         needsHistoryReload = false;
         connectCandleWebSocket();
 
@@ -318,6 +334,12 @@ async function loadHistory(limit = 300, toDate = null, myId = null) {
         }
 
         allCandles = [...newCandles, ...allCandles];
+
+        // Догрузили историю слева — индексы баров сдвинулись,
+        // поэтому сдвигаем и привязку разметки.
+        if (toDate !== null) {
+            drawingLayer?.shiftByBars(newCandles.length);
+        }
 
         const visibleRange = chart.timeScale().getVisibleLogicalRange();
 
