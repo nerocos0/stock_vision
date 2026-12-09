@@ -164,26 +164,39 @@ class InstrumentView(ReadOnlyModelViewSet):
     def summary(self, request):
 
         cache_key = 'instruments_summary'
+        summary_cache_ttl = 300
+        item_cache_ttl = 60 * 60 * 24
 
         cached_data = cache.get(cache_key)
         if cached_data is not None:
             logger.debug(f"ВЗЯЛИ ИЗ КЭША: {cache_key}")
             return Response(cached_data)
 
-        instruments = Instrument.objects.filter(is_active=True)
-        if instruments is not None:
-            data_list = []
-            for instrument in instruments:
-                try:
-                    service = DataServiceFactory.get_summary_service(instrument)
-                    data = service.get_summary(instrument)
-                    if data:
-                        data_list.append(data)
-                except ValueError as e:
-                    logger.error(f"Нет источника сводки для {instrument.code}: {e}")
-                    continue
+        data_list = []
+        for instrument in Instrument.objects.filter(is_active=True):
+            item_cache_key = f'instruments_summary:{instrument.code}'
+            data = None
 
-        cache.set(cache_key, data_list, timeout=60)
+            try:
+                service = DataServiceFactory.get_summary_service(instrument)
+                data = service.get_summary(instrument)
+            except ValueError as e:
+                logger.error(f"Нет источника сводки для {instrument.code}: {e}")
+            except Exception as e:
+                logger.error(f"Ошибка получения сводки для {instrument.code}: {e}")
+
+            if data:
+                cache.set(item_cache_key, data, timeout=item_cache_ttl)
+                data_list.append(data)
+                continue
+
+            last_good = cache.get(item_cache_key)
+            if last_good:
+                logger.warning(f"Сводка для {instrument.code} недоступна, использую последнее значение")
+                data_list.append(last_good)
+
+        if data_list:
+            cache.set(cache_key, data_list, timeout=summary_cache_ttl)
 
         return Response(data_list)
 
