@@ -37,7 +37,7 @@ def save_realtime_candle(symbol, timeframe, candle_data):
     Принимает код инструмента, таймфрейм и словарь с полями: open, high, low, close, time.
     """
     try:
-        instrument = Instrument.objects.filter(biquote_symbol=symbol).first()
+        instrument = Instrument.objects.filter(code=symbol).first()
         if not instrument:
             logger.error(f"Инструмент {symbol} не найден в БД")
             return
@@ -116,7 +116,7 @@ def update_realtime_5m_candles(code):
     else:
         start_date = (now - timedelta(hours=1)).strftime('%Y-%m-%d %H:%M:%S')
 
-    service = DataServiceFactory.get_history_service()
+    service = DataServiceFactory.get_history_service(instrument)
     try:
         new_5m_candles = service.get_history(
             instrument=instrument,
@@ -186,7 +186,7 @@ def aggregate_and_save_in_db_candles(start_hour, now, instrument, timeframe_for_
     aggregated_data = aggregate_candles(candles_for_aggregate, timeframe_for_aggregate)
     validated_candles = validate_candles_for_db(
         candles=aggregated_data,
-        symbol=instrument.code,
+        code=instrument.code,
         interval=timeframe_for_aggregate
     )
 
