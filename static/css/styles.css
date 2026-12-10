@@ -448,6 +448,19 @@ button { font-family: inherit; }
 .auth-tab:hover { color: white; }
 .auth-tab.active { color: white; border-bottom-color: #2962FF; }
 
+.auth-home-link {
+    position: fixed;
+    top: 20px;
+    left: 24px;
+    padding: 6px 12px;
+    color: #787b86;
+    font-size: 14px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    transition: color 0.15s, background 0.15s, border-color 0.15s;
+}
+.auth-home-link:hover { color: #ffffff; background: #1e222d; border-color: #2B2B43; }
+
 .login-container { display: flex; justify-content: center; align-items: center; height: calc(100vh - 60px); }
 .login-box {
     background: #1e222d; padding: 40px; border-radius: 8px;
