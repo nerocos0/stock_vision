@@ -1,4 +1,4 @@
-import { fetchInstruments, fetchCandles, fetchCurrentCandle, fetchIndicator, addFavorite, removeFavorite, fetchFavorites, fetchSummary, reorderFavorites } from './api.js';
+import { fetchInstruments, fetchCandles, fetchCurrentCandle, fetchIndicator, addFavorite, removeFavorite, fetchFavorites, fetchSummary, reorderFavorites, getSessionOwner } from './api.js';
 import { initAuthUI } from './auth.js';
 import { showToast, toUnixSeconds } from './utils.js';
 import { createDrawingLayer } from './drawings.js';
@@ -119,7 +119,8 @@ const drawingLayer = createDrawingLayer({
     container: chartContainer,
     canvas: document.getElementById('drawing-canvas'),
     toolbar: document.getElementById('drawing-toolbar'),
-    scope: () => `${state.symbol}|${state.timeframe}`,
+    scope: () => `${getSessionOwner()}|${state.symbol}|${state.timeframe}`,
+    legacyScope: () => `${state.symbol}|${state.timeframe}`,
     candles: () => allCandles,
 });
 
