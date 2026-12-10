@@ -5,6 +5,23 @@ const API_BASE = '/api';
 const ACCESS_KEY = 'access_token';
 const REFRESH_KEY = 'refresh_token';
 
+// Владелец локальных данных: id пользователя из JWT или guest.
+export function getSessionOwner() {
+    for (const token of [localStorage.getItem(ACCESS_KEY), localStorage.getItem(REFRESH_KEY)]) {
+        if (!token) continue;
+        try {
+            const part = token.split('.')[1];
+            const base64 = part.replace(/-/g, '+').replace(/_/g, '/');
+            const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+            const payload = JSON.parse(atob(padded));
+            if (payload.user_id) return `u${payload.user_id}`;
+        } catch (e) {
+            // битый токен — пробуем следующий
+        }
+    }
+    return 'guest';
+}
+
 let refreshPromise = null;
 
 async function refreshAccessToken() {

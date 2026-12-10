@@ -22,7 +22,7 @@ const POINTS_NEEDED = {
 // Для этих инструментов Shift делает второй конец горизонтальным.
 const SHIFT_HORIZONTAL_TOOLS = new Set(['trend', 'arrow', 'measure', 'channel']);
 
-export function createDrawingLayer({ chart, series, container, canvas, toolbar, scope, candles }) {
+export function createDrawingLayer({ chart, series, container, canvas, toolbar, scope, legacyScope, candles }) {
     const ctx = canvas.getContext('2d');
     if (!ctx) {
         console.error('Не удалось получить 2d-контекст для слоя рисования');
@@ -102,8 +102,30 @@ export function createDrawingLayer({ chart, series, container, canvas, toolbar, 
         return typeof scope === 'function' ? String(scope()) : String(scope || 'default');
     }
 
+    function getLegacyKey() {
+        return typeof legacyScope === 'function' ? String(legacyScope()) : '';
+    }
+
+    // Переносим разметку старого формата (без владельца) текущему пользователю.
+    function readScope(all, key) {
+        if (Array.isArray(all[key])) return all[key];
+
+        const legacyKey = getLegacyKey();
+        if (!legacyKey || legacyKey === key || !Array.isArray(all[legacyKey])) return null;
+
+        const legacy = all[legacyKey];
+        all[key] = legacy;
+        delete all[legacyKey];
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+        } catch (e) {
+            console.error('Не удалось перенести старую разметку', e);
+        }
+        return legacy;
+    }
+
     function reload() {
-        const stored = loadAll()[getScopeKey()];
+        const stored = readScope(loadAll(), getScopeKey());
         drawings = Array.isArray(stored) ? stored : [];
         selectedIds = new Set();
         draft = null;
