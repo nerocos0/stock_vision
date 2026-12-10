@@ -120,6 +120,7 @@ const drawingLayer = createDrawingLayer({
     canvas: document.getElementById('drawing-canvas'),
     toolbar: document.getElementById('drawing-toolbar'),
     scope: () => `${state.symbol}|${state.timeframe}`,
+    candles: () => allCandles,
 });
 
 // ============================================

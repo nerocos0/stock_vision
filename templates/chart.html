@@ -46,12 +46,42 @@
 <div class="chart-layout">
     <div id="chart-container">
         <div id="drawing-toolbar" class="drawing-toolbar">
-            <button class="dt-btn" data-tool="cursor" title="Режим выбора (V)">↖</button>
+            <button class="dt-btn" data-tool="cursor" title="Курсор (V). Ctrl+ЛКМ — рамка выделения, Shift+ЛКМ — измерение">
+                <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+                    <path d="M9 1.5v4.2M9 12.3v4.2M1.5 9h4.2M12.3 9h4.2"
+                          stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                </svg>
+            </button>
             <button class="dt-btn" data-tool="hline" title="Горизонтальная линия (H)">─</button>
             <button class="dt-btn" data-tool="trend" title="Трендовая линия (T)">╱</button>
+            <button class="dt-btn" data-tool="arrow" title="Стрелка (A)">↗</button>
+            <button class="dt-btn" data-tool="channel" title="Канал (C)">∥</button>
             <button class="dt-btn" data-tool="rect" title="Прямоугольник (R)">▭</button>
             <button class="dt-btn" data-tool="fib" title="Коррекция Фибоначчи (F)">F</button>
             <button class="dt-btn" data-tool="brush" title="Кисть (B)">✎</button>
+            <button class="dt-btn" data-tool="text" title="Текст (X)">T</button>
+            <button class="dt-btn" data-tool="measure" title="Линейка (M). Быстро — Shift+ЛКМ в режиме курсора">⟺</button>
+            <div class="dt-sep"></div>
+            <button class="dt-btn dt-style-btn" id="dt-style" title="Цвет и толщина">●</button>
+            <div id="dt-style-panel" class="dt-style-panel">
+                <div class="dt-style-title">Цвет</div>
+                <div class="dt-colors">
+                    <button class="dt-color" data-color="#FFFFFF" style="--swatch:#FFFFFF" title="Белый"></button>
+                    <button class="dt-color" data-color="#2962FF" style="--swatch:#2962FF" title="Синий"></button>
+                    <button class="dt-color" data-color="#26A69A" style="--swatch:#26A69A" title="Зелёный"></button>
+                    <button class="dt-color" data-color="#EF5350" style="--swatch:#EF5350" title="Красный"></button>
+                    <button class="dt-color" data-color="#FFB74D" style="--swatch:#FFB74D" title="Оранжевый"></button>
+                    <button class="dt-color" data-color="#AB47BC" style="--swatch:#AB47BC" title="Фиолетовый"></button>
+                    <button class="dt-color" data-color="#B2B5BE" style="--swatch:#B2B5BE" title="Серый"></button>
+                </div>
+                <div class="dt-style-title">Толщина</div>
+                <div class="dt-widths">
+                    <button class="dt-width" data-width="1" title="Тонкая">1</button>
+                    <button class="dt-width" data-width="2" title="Обычная">2</button>
+                    <button class="dt-width" data-width="3" title="Жирная">3</button>
+                    <button class="dt-width" data-width="4" title="Очень жирная">4</button>
+                </div>
+            </div>
             <div class="dt-sep"></div>
             <button class="dt-btn" id="dt-delete" title="Удалить выбранное (Delete)">🗑</button>
             <button class="dt-btn" id="dt-clear" title="Очистить всю разметку">✕</button>
