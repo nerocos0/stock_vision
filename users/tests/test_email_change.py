@@ -24,6 +24,11 @@ class EmailChangeTests(APITestCase):
         assert response.status_code == status.HTTP_200_OK
         assert EmailChangeRequest.objects.filter(user=self.user, status='pending').exists()
         mock_task.assert_called_once()
+
+        verify_url = mock_task.call_args[0][2]
+        assert verify_url.startswith('http://testserver/api/auth/confirm-email-change/')
+        assert str(self.user.id) in verify_url
+
         self.user.refresh_from_db()
         assert self.user.email == 'old@example.com'
 

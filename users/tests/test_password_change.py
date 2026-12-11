@@ -2,6 +2,7 @@ from rest_framework.test import APITestCase
 from rest_framework import status
 from django.contrib.auth.models import User
 from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.exceptions import TokenError
 
 
 class PasswordChangeTests(APITestCase):
@@ -67,10 +68,8 @@ class PasswordChangeTests(APITestCase):
         }
         self.client.post(url, data)
         
-        from rest_framework_simplejwt.tokens import RefreshToken as RT
-        from rest_framework_simplejwt.exceptions import TokenError
         try:
-            RT(old_refresh)
+            RefreshToken(old_refresh)
             assert False, "Старый токен должен быть в blacklist"
         except TokenError:
             pass

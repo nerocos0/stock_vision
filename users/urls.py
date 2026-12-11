@@ -16,13 +16,13 @@ urlpatterns = [
     path('token/', TokenObtainPairView.as_view(), name='token_obtain_pair'),
     path('token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
 
+    path('verify-email/<uidb64>/<token>/', VerifyEmailView.as_view(), name='verify-email'),
     path('profile/', UserProfileView.as_view(), name='user-profile'),
     path('profile/change-password/', ChangePasswordView.as_view(), name='change-password'),
-    path('verify-email/<uidb64>/<token>/', VerifyEmailView.as_view(), name='verify-email'),
     path('profile/change-email/', ChangeEmailView.as_view(), name='change-email'),
     path('confirm-email-change/<int:uid>/<str:token>/', ConfirmEmailChangeView.as_view(), name='confirm-email-change'),
     path('password-reset/', PasswordResetRequestView.as_view(), name='password-reset-request'),
-    path('reset-password/', PasswordResetConfirmView.as_view(), name='password-reset-confirm'),
+    path('password-reset/confirm/', PasswordResetConfirmView.as_view(), name='password-reset-confirm'),
 
     path('', include(router.urls)),
 ]
