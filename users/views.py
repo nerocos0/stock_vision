@@ -10,6 +10,8 @@ from django.shortcuts import redirect
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.token_blacklist.models import OutstandingToken, BlacklistedToken
 from django.utils import timezone
+from django.urls import reverse
+from urllib.parse import urlencode
 
 #импорты для работы с почтой
 from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode
@@ -35,7 +37,8 @@ class RegisterView(generics.CreateAPIView):
         token = default_token_generator.make_token(user)
         uid = urlsafe_base64_encode(force_bytes(user.pk))
 
-        verify_url = f'http://127.0.0.1:8000/api/auth/verify-email/{uid}/{token}/'
+        path = reverse('users:verify-email', kwargs={'uidb64': uid, 'token': token})
+        verify_url = request.build_absolute_uri(path)
 
         send_verification_email_task.delay(user.email, verify_url)
 
@@ -151,8 +154,8 @@ class ChangeEmailView(APIView):
             old_email=user.email,
             new_email=new_email,
         )
-
-        verify_url = f"http://127.0.0.1:8000/api/auth/confirm-email-change/{user.id}/{change_request.token}/"
+        path = reverse('users:confirm-email-change', kwargs={'uid': user.id, 'token': change_request.token})
+        verify_url = request.build_absolute_uri(path)
 
         send_email_change_task.delay(user.email, new_email, verify_url)
 
@@ -197,7 +200,9 @@ class PasswordResetRequestView(APIView):
             token = default_token_generator.make_token(user)
             uid = urlsafe_base64_encode(force_bytes(user.pk))
 
-            reset_password_url = f'http://127.0.0.1:8000/reset-password/?uid={uid}&token={token}'
+            path = reverse('reset-password-page')
+            query = urlencode({'uid': uid, 'token': token})
+            reset_password_url = request.build_absolute_uri(f"{path}?{query}")
 
             send_password_reset_email_task.delay(email, reset_password_url)
 

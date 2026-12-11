@@ -21,7 +21,7 @@ if (!uid || !token) {
         const newPassword2 = document.getElementById('new_password2').value;
 
         try {
-            const response = await fetch('/api/auth/reset-password/', {
+            const response = await fetch('/api/auth/password-reset/confirm/', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json'
