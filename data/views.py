@@ -2,30 +2,30 @@ import os
 import csv
 import math
 import json
-import redis
 import logging
 import hashlib
-from django.core.cache import cache
-from rest_framework import status
-from rest_framework.viewsets import ReadOnlyModelViewSet
-from rest_framework.views import APIView
-from rest_framework.decorators import action
-from rest_framework.response import Response
-from rest_framework.exceptions import ValidationError
-from django.http import HttpResponse
-from django_filters.rest_framework import DjangoFilterBackend
-from rest_framework import filters
+from calendar import timegm
 from datetime import datetime, UTC
 from functools import cached_property
-from django.utils import timezone
-from calendar import timegm
-from django.utils.dateparse import parse_datetime, parse_date
-from dateutil.relativedelta import relativedelta
 
-from data.models import Candle, Instrument, EconomicEvent
-from data.serializers import CandleSerializer, InstrumentSerializer, EconomicEventSerializer
-from data.services.indicators import calculate_rsi, calculate_ema, calculate_sma, calculate_macd
+import redis
+from dateutil.relativedelta import relativedelta
+from django.core.cache import cache
+from django.http import HttpResponse
+from django.utils import timezone
+from django.utils.dateparse import parse_date, parse_datetime
+from django_filters.rest_framework import DjangoFilterBackend
+from rest_framework import filters, status
+from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from rest_framework.viewsets import ReadOnlyModelViewSet
+
+from data.models import Candle, EconomicEvent, Instrument
+from data.serializers import CandleSerializer, EconomicEventSerializer, InstrumentSerializer
 from data.services.factory import DataServiceFactory
+from data.services.indicators import calculate_ema, calculate_macd, calculate_rsi, calculate_sma
 
 
 INDICATORS_MAP = {
