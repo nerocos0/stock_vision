@@ -4,16 +4,19 @@ import math
 import json
 import redis
 import logging
+import hashlib
 from django.core.cache import cache
 from rest_framework import status
 from rest_framework.viewsets import ReadOnlyModelViewSet
 from rest_framework.views import APIView
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.exceptions import ValidationError
 from django.http import HttpResponse
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters
 from datetime import datetime, UTC
+from functools import cached_property
 from django.utils import timezone
 from calendar import timegm
 from django.utils.dateparse import parse_datetime, parse_date
@@ -32,6 +35,8 @@ INDICATORS_MAP = {
     'macd': calculate_macd,
 }
 
+MAX_LIMIT_CANDLES = 10000
+
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +44,7 @@ redis_client = redis.Redis(host=os.getenv('REDIS_HOST', 'localhost'), port=6379,
 
 
 class DateParseMixin:
-    def _parse_date_param(self, date_str):
+    def _parse_date_param(self, date_str, field_name):
         if not date_str:
             return None
         dt = parse_datetime(date_str)
@@ -47,73 +52,101 @@ class DateParseMixin:
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=UTC)
             return dt
-            
+
         d = parse_date(date_str)
         if d is not None:
             dt = datetime.combine(d, datetime.min.time()).replace(tzinfo=UTC)
             return dt
-        return None   
+        raise ValidationError({field_name: f"Неверный формат даты: {date_str}"}, code='invalid')
 
 
 class CandleView(DateParseMixin, ReadOnlyModelViewSet):
     serializer_class = CandleSerializer
     pagination_class = None
 
+    # вспомогательные методы
+    def _parse_limit_param(self, limit_str):
+        if limit_str is None:
+            return None
+        try:
+            limit = int(limit_str)
+        except (ValueError, TypeError):
+            raise ValidationError({"limit": "Limit должен быть числом"}, code='invalid')
+        if limit <= 0:
+            raise ValidationError({"limit": "Limit должен быть больше нуля"}, code='invalid')
+        if limit > MAX_LIMIT_CANDLES:
+            raise ValidationError({"limit": f"Limit не должен превышать {MAX_LIMIT_CANDLES}"}, code='invalid')
+        return limit
+
+    def _limited(self, queryset, limit):
+        if limit is None:
+            return list(queryset)
+        return list(queryset.order_by('-datetime')[:limit])[::-1]
+
+    @cached_property
+    def _params(self):
+        qp = self.request.query_params
+
+        errors = {}
+        if not qp.get('symbol'):
+            errors['symbol'] = ['Обязательный параметр']
+        if not qp.get('timeframe'):
+            errors['timeframe'] = ['Обязательный параметр']
+        if errors:
+            raise ValidationError(errors)
+
+        return {
+            'symbol': qp['symbol'],
+            'timeframe': qp['timeframe'],
+            'from_dt': self._parse_date_param(qp.get('from'), 'from'),
+            'to_dt': self._parse_date_param(qp.get('to'), 'to'),
+            'limit': self._parse_limit_param(qp.get('limit')),
+        }
+
+    def _candles_cache_key(self, params):
+        from_ts = int(params['from_dt'].timestamp()) if params['from_dt'] else '-'
+        to_ts = int(params['to_dt'].timestamp()) if params['to_dt'] else '-'
+        limit_part = params['limit'] if params['limit'] is not None else 'all'
+        raw = f"candles:v2:{params['symbol']}:{params['timeframe']}:{from_ts}:{to_ts}:{limit_part}"
+        return 'candles:' + hashlib.md5(raw.encode()).hexdigest()
+
     def get_queryset(self):
-        queryset = Candle.objects.all().order_by('datetime')
-        symbol = self.request.query_params.get('symbol')
-        timeframe = self.request.query_params.get('timeframe')
-        from_str = self.request.query_params.get('from')
-        to_str = self.request.query_params.get('to')
-        limit = int(self.request.query_params.get('limit', 0))        
+        params = self._params
+        queryset = Candle.objects.select_related('instrument').filter(
+            instrument__code=params['symbol'], timeframe=params['timeframe'],
+        ).order_by('datetime')
 
-        if symbol:
-            queryset = queryset.filter(instrument__code=symbol)
-        if timeframe:
-            queryset = queryset.filter(timeframe=timeframe)
+        if params['from_dt']:
+            queryset = queryset.filter(datetime__gte=params['from_dt'])
+        if params['to_dt']:
+            queryset = queryset.filter(datetime__lte=params['to_dt'])
 
-        if from_str and timeframe:
-            from_dt = self._parse_date_param(from_str)
-            if from_dt:
-                queryset = queryset.filter(datetime__gte=from_dt)
-
-        if to_str and timeframe:
-            to_dt = self._parse_date_param(to_str)
-            if to_dt:
-                queryset = queryset.filter(datetime__lte=to_dt) 
-
-        if limit > 0:
-            queryset = list(queryset.order_by('-datetime')[:limit])[::-1]
-            
         return queryset
 
     def list(self, request, *args, **kwargs):
-        symbol = self.request.query_params.get('symbol')
-        timeframe = self.request.query_params.get('timeframe')
-        from_str = self.request.query_params.get('from')
-        to_str = self.request.query_params.get('to')
-        limit = int(self.request.query_params.get('limit', 0))
-        
-        cache_key = f'candles:{symbol}:{timeframe}:{from_str}:{to_str}:{limit}'
+        params = self._params
+        cache_key = self._candles_cache_key(params)
 
         cached_data = cache.get(cache_key)
         if cached_data is not None:
             logger.debug(f"ВЗЯЛИ ИЗ КЭША: {cache_key}")
             return Response(cached_data)
 
-        serialized_data = super().list(request, *args, **kwargs)
+        candles = self._limited(self.filter_queryset(self.get_queryset()), params['limit'])
+        serialized_data = self.get_serializer(candles, many=True).data
 
-        cache.set(cache_key, serialized_data.data, timeout=240)
+        cache.set(cache_key, serialized_data, timeout=240)
 
-        return serialized_data
+        return Response(serialized_data)
 
     @action(detail=False, methods=['get'])
     def export(self, request):
-        queryset = self.get_queryset()
-        if not queryset.exists():
+        candles = self._limited(self.get_queryset(), self._params['limit'])
+
+        if not candles:
             return Response({"error": "Нет данных для экспорта"}, status=404)
-        
-        candle_example = queryset.first()
+
+        candle_example = candles[0]
 
         response = HttpResponse(content_type='text/csv')
         response['Content-Disposition'] = f'attachment; filename="{candle_example.instrument.code}_{candle_example.timeframe}.csv"'
@@ -121,7 +154,7 @@ class CandleView(DateParseMixin, ReadOnlyModelViewSet):
         writer = csv.writer(response, delimiter=';')
         writer.writerow(['Date', 'Open', 'High', 'Low', 'Close'])
 
-        for candle in queryset:
+        for candle in candles:
             writer.writerow([
                 candle.datetime.strftime('%Y-%m-%d %H:%M:%S'),
                 candle.open_price,
@@ -134,11 +167,8 @@ class CandleView(DateParseMixin, ReadOnlyModelViewSet):
 
     @action(detail=False, methods=['get'])
     def current(self, request):
-        symbol = request.query_params.get('symbol')
-        timeframe = request.query_params.get('timeframe')
-
-        if not symbol or not timeframe:
-            return Response({"detail": "Нужны symbol и timeframe"}, status=status.HTTP_400_BAD_REQUEST)
+        symbol = self._params['symbol']
+        timeframe = self._params['timeframe']
 
         raw = redis_client.get(f"candle:{symbol}:{timeframe}")
         if raw is None:
@@ -232,8 +262,8 @@ class IndicatorView(DateParseMixin, APIView):
         if not calculate_func:
             return {"error": f"Индикатор '{indicator_type}' не поддерживается"}
 
-        to_dt = self._parse_date_param(to_str) or datetime.now(UTC)
-        from_dt = self._parse_date_param(from_str)
+        to_dt = self._parse_date_param(to_str, 'to') or datetime.now(UTC)
+        from_dt = self._parse_date_param(from_str, 'from')
         if from_dt is None:
             #Если from не передан, берем данные за последние 30 дней
             from_dt = to_dt - relativedelta(days=30)
