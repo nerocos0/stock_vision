@@ -1,4 +1,4 @@
-import { fetchInstruments, fetchCandles, fetchCurrentCandle, fetchIndicator, addFavorite, removeFavorite, fetchFavorites, fetchSummary, reorderFavorites, getSessionOwner } from './api.js';
+import { fetchInstruments, fetchCandles, fetchCurrentCandle, fetchIndicator, addFavorite, removeFavorite, fetchFavorites, fetchSummary, reorderFavorites, getSessionOwner, exportCandles } from './api.js';
 import { initAuthUI } from './auth.js';
 import { showToast, toUnixSeconds } from './utils.js';
 import { createDrawingLayer } from './drawings.js';
@@ -687,18 +687,31 @@ function setupEventListeners() {
         updateWatchlist();
     });
 
-    document.getElementById('export-btn').addEventListener('click', () => {
+    document.getElementById('export-btn').addEventListener('click', async () => {
+        if (getSessionOwner() === 'guest') {
+            showToast('Войдите, чтобы скачать CSV', 'info');
+            return;
+        }
+
         const { fromDate, toDate } = getDateRange(state.timeframe);
-        const url = `/api/candles/export/?symbol=${state.symbol}&timeframe=${state.timeframe}&from=${fromDate}&to=${toDate}`;
 
-        const link = document.createElement('a');
-        link.href = url;
-        link.setAttribute('download', '');
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        try {
+            const { blob, filename } = await exportCandles(state.symbol, state.timeframe, fromDate, toDate);
+            const url = URL.createObjectURL(blob);
 
-        showToast('Начинается скачивание CSV...', 'info');
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            showToast('Файл CSV скачан', 'success');
+        } catch (error) {
+            console.error(error);
+            showToast('Не удалось скачать CSV', 'error');
+        }
     });
 
     const dropBtn = document.getElementById('indicator-btn');

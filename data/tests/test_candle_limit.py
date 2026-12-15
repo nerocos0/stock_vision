@@ -1,5 +1,6 @@
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -11,7 +12,11 @@ from data.models import Instrument, Candle
 class CandleLimitTests(APITestCase):
     def setUp(self):
         cache.clear()
-        
+
+        self.user = get_user_model().objects.create_user(
+            username='tester', password='pass12345'
+        )
+
         self.instrument = Instrument.objects.create(
             code='EURUSD', name='Euro', instrument_type='FOREX'
         )
@@ -124,7 +129,16 @@ class CandleLimitTests(APITestCase):
         })
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
+    def test_export_requires_authentication(self):
+        response = self.client.get('/api/candles/export/', {
+            'symbol': 'EURUSD', 'timeframe': '1h', 'limit': 10
+        })
+
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
     def test_export_with_limit_returns_csv(self):
+        self.client.force_authenticate(self.user)
+
         response = self.client.get('/api/candles/export/', {
             'symbol': 'EURUSD', 'timeframe': '1h', 'limit': 10
         })
@@ -134,6 +148,8 @@ class CandleLimitTests(APITestCase):
         assert len(lines) == 11
 
     def test_export_without_data_returns_404(self):
+        self.client.force_authenticate(self.user)
+
         response = self.client.get('/api/candles/export/', {
             'symbol': 'EURUSD', 'timeframe': '4h'
         })
