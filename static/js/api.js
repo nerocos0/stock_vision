@@ -88,12 +88,31 @@ export async function fetchInstruments() {
     return await response.json();
 }
 
-//получить свечи по параметрам
+// Получить свечи по параметрам
 export async function fetchCandles(symbol, timeframe, fromDate, toDate, limit = 300) {
     const url = `${API_BASE}/candles/?symbol=${symbol}&timeframe=${timeframe}&from=${fromDate}&to=${toDate}&limit=${limit}`;
     const response = await fetch(url);
     if (!response.ok) throw new Error('Ошибка загрузки свечей');
     return await response.json();
+}
+
+// Скачать свечи в CSV (доступно только авторизованным)
+export async function exportCandles(symbol, timeframe, fromDate, toDate) {
+    const params = new URLSearchParams({ symbol, timeframe, from: fromDate, to: toDate });
+    const response = await authFetch(`${API_BASE}/candles/export/?${params}`);
+
+    if (!response.ok) throw new Error('Ошибка экспорта свечей');
+
+    return {
+        blob: await response.blob(),
+        filename: filenameFromResponse(response) || `${symbol}_${timeframe}.csv`,
+    };
+}
+
+function filenameFromResponse(response) {
+    const header = response.headers.get('Content-Disposition') || '';
+    const match = header.match(/filename="?([^";]+)"?/);
+    return match ? match[1] : null;
 }
 
 // Получить сводку по всем инструментам для главной страницы
