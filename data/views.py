@@ -35,8 +35,10 @@ INDICATORS_MAP = {
     'sma': calculate_sma,
     'macd': calculate_macd,
 }
+MACD_PERIOD = 26
 
 MAX_LIMIT_CANDLES = 10000
+MAX_INDICATOR_PERIOD = 1000
 
 
 logger = logging.getLogger(__name__)
@@ -233,38 +235,80 @@ class InstrumentView(ReadOnlyModelViewSet):
 
 
 class IndicatorView(DateParseMixin, APIView):
-    def get(self, request):
-        indicator_type = self.request.query_params.get('type')
-        symbol = self.request.query_params.get('symbol')
-        timeframe = self.request.query_params.get('timeframe')
-        from_str = self.request.query_params.get('from')
-        to_str = self.request.query_params.get('to')
-        period = int(self.request.query_params.get('period', 14))
+    # вспомогательные методы
+    def _parse_period_param(self, period_str):
+        if period_str is None:
+            return None
+        try:
+            period = int(period_str)
+        except (ValueError, TypeError):
+            raise ValidationError({"period": "Period должен быть числом"}, code='invalid')
+        if period <= 0:
+            raise ValidationError({"period": "Period должен быть больше нуля"}, code='invalid')
+        if period > MAX_INDICATOR_PERIOD:
+            raise ValidationError({"period": f"Period не должен превышать {MAX_INDICATOR_PERIOD}"}, code='invalid')
+        return period
 
-        cache_key = f'indicators:{symbol}:{timeframe}:{indicator_type}:{period}:{from_str}:{to_str}'
+    @cached_property
+    def _params(self):
+        qp = self.request.query_params
+
+        errors = {}
+        if not qp.get('symbol'):
+            errors['symbol'] = ['Обязательный параметр']
+        if not qp.get('timeframe'):
+            errors['timeframe'] = ['Обязательный параметр']
+        if not qp.get('type'):
+            errors['type'] = ['Обязательный параметр']
+        elif qp.get('type') not in INDICATORS_MAP:
+            errors['type'] = [f"Индикатор '{qp.get('type')}' не поддерживается"]
+
+        if qp.get('type') == 'macd':
+            period = MACD_PERIOD
+        else:
+            period = self._parse_period_param(qp.get('period', 14))
+        if errors:
+            raise ValidationError(errors)
+
+        return {
+            'indicator_type': qp.get('type'),
+            'symbol': qp['symbol'],
+            'timeframe': qp['timeframe'],
+            'from_dt': self._parse_date_param(qp.get('from'), 'from'),
+            'to_dt': self._parse_date_param(qp.get('to'), 'to'),
+            'period': period,
+        }
+
+    def _indicators_cache_key(self, params):
+        from_ts = int(params['from_dt'].timestamp()) if params['from_dt'] else '-'
+        to_ts = int(params['to_dt'].timestamp()) if params['to_dt'] else '-'
+        period_part = params['period'] if params['period'] is not None else 'all'
+        raw = f"indicators:v1:{params['indicator_type']}:{params['symbol']}:{params['timeframe']}:{from_ts}:{to_ts}:{period_part}"
+        return 'indicators:' + hashlib.md5(raw.encode()).hexdigest()
+
+    def get(self, request):
+        cache_key = self._indicators_cache_key(self._params)
 
         cached_data = cache.get(cache_key)
         if cached_data is not None:
             logger.debug(f"ВЗЯЛИ ИЗ КЭША: {cache_key}")
             return Response(cached_data)
 
-        indicators_data = self._get_indicators_data(indicator_type, symbol, timeframe, from_str, to_str, period)
-
-        if isinstance(indicators_data, dict) and 'error' in indicators_data:
-            return Response(indicators_data, status=400)        
+        indicators_data = self._get_indicators_data(self._params)
 
         cache.set(cache_key, indicators_data, timeout=240)
 
-        return Response(indicators_data)        
+        return Response(indicators_data)
 
 
-    def _get_indicators_data(self, indicator_type, symbol, timeframe, from_str, to_str, period):
-        calculate_func = INDICATORS_MAP.get(indicator_type)
-        if not calculate_func:
-            return {"error": f"Индикатор '{indicator_type}' не поддерживается"}
+    def _get_indicators_data(self, params):
+        symbol = params['symbol']
+        timeframe = params['timeframe']
+        from_dt = params['from_dt']
+        to_dt = params['to_dt'] or datetime.now(UTC)
+        period = params['period']
+        calculate_func = INDICATORS_MAP.get(params['indicator_type'])
 
-        to_dt = self._parse_date_param(to_str, 'to') or datetime.now(UTC)
-        from_dt = self._parse_date_param(from_str, 'from')
         if from_dt is None:
             #Если from не передан, берем данные за последние 30 дней
             from_dt = to_dt - relativedelta(days=30)
