@@ -9,6 +9,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from data.models import Candle, Instrument
+from data.services.indicators import INDICATOR_SPECS
 
 
 class IndicatorParamsTests(APITestCase):
@@ -64,14 +65,14 @@ class IndicatorParamsTests(APITestCase):
         assert 'period' in response.data
 
     def test_period_above_max_returns_400(self):
-        with mock.patch('data.views.MAX_INDICATOR_PERIOD', 20):
+        with mock.patch.dict(INDICATOR_SPECS['rsi']['params']['period'], {'max': 20}):
             response = self.client.get(self.url, self._params(period=21))
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert 'period' in response.data
 
     def test_period_equal_to_max_is_allowed(self):
-        with mock.patch('data.views.MAX_INDICATOR_PERIOD', 20):
+        with mock.patch.dict(INDICATOR_SPECS['rsi']['params']['period'], {'max': 20}):
             response = self.client.get(self.url, self._params(period=20))
 
         assert response.status_code == status.HTTP_200_OK
@@ -115,7 +116,7 @@ class IndicatorParamsTests(APITestCase):
         response = self.client.get(self.url, self._params())
 
         assert response.status_code == status.HTTP_200_OK
-        assert len(response.data) > 0
+        assert len(response.data['points']) > 0
 
     def test_invalid_from_date_returns_400(self):
         response = self.client.get(self.url, self._params(**{'from': 'garbage'}))
@@ -128,7 +129,7 @@ class IndicatorParamsTests(APITestCase):
         response = self.client.get(self.url, self._params(type='macd', period=0))
 
         assert response.status_code == status.HTTP_200_OK
-        assert len(response.data) > 0
+        assert len(response.data['points']) > 0
 
     def test_macd_ignores_period(self):
         zero = self.client.get(self.url, self._params(type='macd', period=0))
@@ -136,6 +137,91 @@ class IndicatorParamsTests(APITestCase):
 
         assert zero.status_code == status.HTTP_200_OK
         assert other.data == zero.data
+
+    # формат ответа
+    def test_response_envelope_for_rsi(self):
+        response = self.client.get(self.url, self._params())
+
+        assert response.status_code == status.HTTP_200_OK
+        data = response.data
+        assert set(data.keys()) == {'indicator', 'params', 'lines', 'points'}
+        assert data['indicator'] == 'rsi'
+        assert data['params'] == {'period': 14}
+        assert data['lines'] == ['rsi']
+        assert len(data['points']) > 0
+
+        times = [point['time'] for point in data['points']]
+        assert times == sorted(times)
+        for point in data['points']:
+            assert set(point.keys()) == {'time', 'rsi'}
+            assert isinstance(point['time'], int)
+            assert 0 <= point['rsi'] <= 100
+
+    def test_explicit_period_is_echoed_in_params(self):
+        response = self.client.get(self.url, self._params(period=5))
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data['params'] == {'period': 5}
+
+    def test_defaults_for_each_indicator(self):
+        expected = {
+            'rsi': ({'period': 14}, ['rsi']),
+            'ema': ({'period': 20}, ['ema']),
+            'sma': ({'period': 50}, ['sma']),
+            'macd': ({}, ['macd']),
+        }
+
+        for indicator_type, (params, lines) in expected.items():
+            response = self.client.get(self.url, self._params(type=indicator_type))
+
+            assert response.status_code == status.HTTP_200_OK
+            assert response.data['indicator'] == indicator_type
+            assert response.data['params'] == params
+            assert response.data['lines'] == lines
+
+    def test_points_have_every_declared_line(self):
+        for indicator_type, spec in INDICATOR_SPECS.items():
+            params = self._params(type=indicator_type)
+            if indicator_type != 'macd':
+                params['period'] = 10
+
+            response = self.client.get(self.url, params)
+
+            assert response.status_code == status.HTTP_200_OK
+            assert response.data['lines'] == spec['lines']
+            assert len(response.data['points']) > 0
+            for point in response.data['points']:
+                assert set(point.keys()) == {'time', *spec['lines']}
+
+    def test_points_without_values_are_omitted(self):
+        response = self.client.get(self.url, self._params(type='sma'))
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data['params'] == {'period': 50}
+        assert response.data['points'] == []
+
+    def test_empty_range_returns_empty_points(self):
+        response = self.client.get(self.url, self._params(**{
+            'from': (self.dt - timedelta(days=20)).strftime('%Y-%m-%d %H:%M:%S'),
+            'to': (self.dt - timedelta(days=10)).strftime('%Y-%m-%d %H:%M:%S'),
+        }))
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data['points'] == []
+
+    def test_unknown_query_params_are_ignored(self):
+        response = self.client.get(self.url, self._params(type='macd', period='abc', foo='bar'))
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data['params'] == {}
+
+    def test_cache_separates_different_periods(self):
+        first = self.client.get(self.url, self._params(period=5))
+        second = self.client.get(self.url, self._params(period=10))
+
+        assert first.status_code == status.HTTP_200_OK
+        assert second.status_code == status.HTTP_200_OK
+        assert first.data['params'] != second.data['params']
 
     # кэш
     def test_cache_key_produces_no_warning(self):

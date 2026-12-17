@@ -26,19 +26,10 @@ from rest_framework.viewsets import ReadOnlyModelViewSet
 from data.models import Candle, EconomicEvent, Instrument
 from data.serializers import CandleSerializer, EconomicEventSerializer, InstrumentSerializer
 from data.services.factory import DataServiceFactory
-from data.services.indicators import calculate_ema, calculate_macd, calculate_rsi, calculate_sma
+from data.services.indicators import INDICATOR_SPECS
 
-
-INDICATORS_MAP = {
-    'rsi': calculate_rsi,
-    'ema': calculate_ema,
-    'sma': calculate_sma,
-    'macd': calculate_macd,
-}
-MACD_PERIOD = 26
 
 MAX_LIMIT_CANDLES = 10000
-MAX_INDICATOR_PERIOD = 1000
 
 
 logger = logging.getLogger(__name__)
@@ -236,18 +227,26 @@ class InstrumentView(ReadOnlyModelViewSet):
 
 class IndicatorView(DateParseMixin, APIView):
     # вспомогательные методы
-    def _parse_period_param(self, period_str):
-        if period_str is None:
-            return None
-        try:
-            period = int(period_str)
-        except (ValueError, TypeError):
-            raise ValidationError({"period": "Period должен быть числом"}, code='invalid')
-        if period <= 0:
-            raise ValidationError({"period": "Period должен быть больше нуля"}, code='invalid')
-        if period > MAX_INDICATOR_PERIOD:
-            raise ValidationError({"period": f"Period не должен превышать {MAX_INDICATOR_PERIOD}"}, code='invalid')
-        return period
+    def _parse_indicator_params(self, spec, qp):
+        parsed = {}
+        errors = {}
+        for name, rule in spec['params'].items():
+            raw = qp.get(name)
+            if raw is None:
+                parsed[name] = rule['default']
+                continue
+            try:
+                value = int(raw)
+            except (ValueError, TypeError):
+                errors[name] = 'Должно быть числом'
+                continue
+            if value < rule['min'] or value > rule['max']:
+                errors[name] = f"Допустимо от {rule['min']} до {rule['max']}"
+                continue
+            parsed[name] = value
+        if errors:
+            raise ValidationError(errors)
+        return parsed
 
     @cached_property
     def _params(self):
@@ -260,13 +259,9 @@ class IndicatorView(DateParseMixin, APIView):
             errors['timeframe'] = ['Обязательный параметр']
         if not qp.get('type'):
             errors['type'] = ['Обязательный параметр']
-        elif qp.get('type') not in INDICATORS_MAP:
+        elif qp.get('type') not in INDICATOR_SPECS:
             errors['type'] = [f"Индикатор '{qp.get('type')}' не поддерживается"]
 
-        if qp.get('type') == 'macd':
-            period = MACD_PERIOD
-        else:
-            period = self._parse_period_param(qp.get('period', 14))
         if errors:
             raise ValidationError(errors)
 
@@ -276,25 +271,26 @@ class IndicatorView(DateParseMixin, APIView):
             'timeframe': qp['timeframe'],
             'from_dt': self._parse_date_param(qp.get('from'), 'from'),
             'to_dt': self._parse_date_param(qp.get('to'), 'to'),
-            'period': period,
+            'internal_params': self._parse_indicator_params(spec=INDICATOR_SPECS.get(qp.get('type')), qp=qp),
         }
 
     def _indicators_cache_key(self, params):
         from_ts = int(params['from_dt'].timestamp()) if params['from_dt'] else '-'
         to_ts = int(params['to_dt'].timestamp()) if params['to_dt'] else '-'
-        period_part = params['period'] if params['period'] is not None else 'all'
-        raw = f"indicators:v1:{params['indicator_type']}:{params['symbol']}:{params['timeframe']}:{from_ts}:{to_ts}:{period_part}"
+        params_part = ':'.join(f'{k}={v}' for k, v in sorted(params['internal_params'].items()))
+        raw = f"indicators:v2:{params['indicator_type']}:{params['symbol']}:{params['timeframe']}:{from_ts}:{to_ts}:{params_part}"
         return 'indicators:' + hashlib.md5(raw.encode()).hexdigest()
 
     def get(self, request):
-        cache_key = self._indicators_cache_key(self._params)
+        params = self._params
+        cache_key = self._indicators_cache_key(params)
 
         cached_data = cache.get(cache_key)
         if cached_data is not None:
             logger.debug(f"ВЗЯЛИ ИЗ КЭША: {cache_key}")
             return Response(cached_data)
 
-        indicators_data = self._get_indicators_data(self._params)
+        indicators_data = self._get_indicators_data(params)
 
         cache.set(cache_key, indicators_data, timeout=240)
 
@@ -302,12 +298,13 @@ class IndicatorView(DateParseMixin, APIView):
 
 
     def _get_indicators_data(self, params):
+        spec = INDICATOR_SPECS[params['indicator_type']]
+        inner_params = params['internal_params']
         symbol = params['symbol']
         timeframe = params['timeframe']
         from_dt = params['from_dt']
         to_dt = params['to_dt'] or datetime.now(UTC)
-        period = params['period']
-        calculate_func = INDICATORS_MAP.get(params['indicator_type'])
+
 
         if from_dt is None:
             #Если from не передан, берем данные за последние 30 дней
@@ -322,7 +319,7 @@ class IndicatorView(DateParseMixin, APIView):
 
         count_main_candles = len(main_candles)
 
-        warmup = period * 4
+        warmup = spec['warmup'](inner_params)
 
         warmup_candles = list(Candle.objects.filter(
             instrument__code=symbol,
@@ -335,25 +332,36 @@ class IndicatorView(DateParseMixin, APIView):
 
         close_prices = [float(candle.close_price) for candle in all_candles]
 
-        values = list(calculate_func(close_prices, period))
-        main_values = values[-count_main_candles:]
+        values = spec['func'](close_prices, **inner_params)
 
-        result = []
-        for i in range(count_main_candles):
-            candle = main_candles[i]
-            value = main_values[i]
+        main_series = {}
+        for line in spec['lines']:
+            line_values = list(values[line])
+            main_series[line] = line_values[-count_main_candles:] if count_main_candles else []
 
-            if value is None or (isinstance(value, float) and math.isnan(value)):
-                continue
+        points = []
+        for i, candle in enumerate(main_candles):
+            point = {'time': int(candle.datetime.timestamp())}
 
-            timestamp = int(candle.datetime.timestamp())
+            has_value = False
+            for line in spec['lines']:
+                value = main_series[line][i]
 
-            result.append({
-                'time': timestamp,
-                'value': round(value, 6),
-            })
+                if value is None or (isinstance(value, float) and math.isnan(value)):
+                    point[line] = None
+                else:
+                    point[line] = round(float(value), 6)
+                    has_value = True
 
-        return result
+            if has_value:
+                points.append(point)
+
+        return {
+            'indicator': params['indicator_type'],
+            'params': inner_params,
+            'lines': spec['lines'],
+            'points': points,
+        }
 
 
 class EconomicEventView(ReadOnlyModelViewSet):

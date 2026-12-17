@@ -172,9 +172,13 @@ export async function reorderFavorites(items) {
 }
 
 // Получить значения индикатора (например, RSI)
-export async function fetchIndicator(symbol, timeframe, type, period, fromDate, toDate) {
-    const url = `${API_BASE}/indicators/?symbol=${symbol}&timeframe=${timeframe}&type=${type}&period=${period}&from=${fromDate}&to=${toDate}`;
-    const response = await fetch(url);
+export async function fetchIndicator(symbol, timeframe, type, params, fromDate, toDate) {
+    const query = new URLSearchParams({ symbol, timeframe, type, from: fromDate, to: toDate });
+    for (const [name, value] of Object.entries(params || {})) {
+        query.set(name, value);
+    }
+
+    const response = await fetch(`${API_BASE}/indicators/?${query}`);
     if (!response.ok) throw new Error('Ошибка загрузки индикатора');
     return await response.json();
 }
