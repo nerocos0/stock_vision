@@ -102,10 +102,10 @@ const macdSeries = chart.addLineSeries({ color: '#E91E63', lineWidth: 2, priceSc
 const rsiSeries = chart.addLineSeries({ color: '#7E57C2', lineWidth: 2, priceScaleId: 'rsi' });
 
 const SERIES_MAP = {
-    rsi: rsiSeries,
-    ema: emaSeries,
-    sma: smaSeries,
-    macd: macdSeries,
+    rsi: { rsi: rsiSeries },
+    ema: { ema: emaSeries },
+    sma: { sma: smaSeries },
+    macd: { macd: macdSeries },
 };
 
 updateOscillatorScales();
@@ -385,11 +385,11 @@ function setupLazyLoading() {
 }
 
 async function updateIndicator(type) {
-    const series = SERIES_MAP[type];
+    const seriesByName = SERIES_MAP[type];
     const config = state.indicators[type];
 
     if (!config.enabled) {
-        series.setData([]);
+        Object.values(seriesByName).forEach((series) => series.setData([]));
         return;
     }
 
@@ -407,10 +407,17 @@ async function updateIndicator(type) {
             toDate = range.toDate;
         }
 
-        const data = await fetchIndicator(state.symbol, state.timeframe, type, config.period, fromDate, toDate);
+        const params = type === 'macd' ? {} : { period: config.period };
+        const data = await fetchIndicator(state.symbol, state.timeframe, type, params, fromDate, toDate);
         if (myId !== loadId) return;
 
-        series.setData(data);
+        for (const line of data.lines) {
+            seriesByName[line].setData(
+                data.points
+                    .filter((point) => point[line] !== null)
+                    .map((point) => ({ time: point.time, value: point[line] }))
+            );
+        }
     } catch (error) {
         console.error(`Ошибка загрузки ${type}:`, error);
     }

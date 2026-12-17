@@ -79,11 +79,15 @@ class APITests(APITestCase):
         response = self.client.get(url, params)
         
         self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['indicator'], 'rsi')
+        self.assertEqual(response.data['params'], {'period': 3})
+        self.assertEqual(response.data['lines'], ['rsi'])
 
-        self.assertTrue(len(response.data) > 0, "IndicatorView вернул пустой список")
+        points = response.data['points']
+        self.assertTrue(len(points) > 0, "IndicatorView вернул пустой список")
 
-        first_item = response.data[0]
+        first_item = points[0]
         self.assertIn('time', first_item)
-        self.assertIn('value', first_item)
+        self.assertIn('rsi', first_item)
 
-        self.assertTrue(0 <= first_item['value'] <= 100)
+        self.assertTrue(0 <= first_item['rsi'] <= 100)
