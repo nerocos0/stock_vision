@@ -38,9 +38,13 @@ class IndicatorsLogicTests(TestCase):
                 self.assertTrue(0 <= val <= 100)
 
     def test_macd_calculation(self):
-        macd = calculate_macd(self.prices)['macd']
+        result = calculate_macd(self.prices, fast=2, slow=4, signal=2)
 
-        self.assertEqual(len(macd), len(self.prices))
+        self.assertEqual(set(result.keys()), {'macd', 'signal', 'histogram'})
+        self.assertEqual(len(result['macd']), len(self.prices))
+        self.assertEqual(len(result['signal']), len(self.prices))
+        self.assertEqual(len(result['histogram']), len(self.prices))
+        self.assertTrue((result['histogram'] == result['macd'] - result['signal']).all())
 
     def test_calc_result_keys_match_spec_lines(self):
         results = {

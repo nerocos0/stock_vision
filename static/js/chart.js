@@ -17,7 +17,7 @@ const state = {
         rsi: { enabled: false, period: 14 },
         ema: { enabled: false, period: 20 },
         sma: { enabled: false, period: 50 },
-        macd: { enabled: false, period: 0 },
+        macd: { enabled: false },
     }
 };
 
@@ -99,13 +99,15 @@ const candleSeries = chart.addCandlestickSeries({
 const emaSeries = chart.addLineSeries({ color: '#FF9800', lineWidth: 2 });
 const smaSeries = chart.addLineSeries({ color: '#2196F3', lineWidth: 2 });
 const macdSeries = chart.addLineSeries({ color: '#E91E63', lineWidth: 2, priceScaleId: 'macd' });
+const macdSignalSeries = chart.addLineSeries({ color: '#FFC107', lineWidth: 2, priceScaleId: 'macd' });
+const macdHistogramSeries = chart.addHistogramSeries({ color: '#26a69a', priceScaleId: 'macd' });
 const rsiSeries = chart.addLineSeries({ color: '#7E57C2', lineWidth: 2, priceScaleId: 'rsi' });
 
 const SERIES_MAP = {
     rsi: { rsi: rsiSeries },
     ema: { ema: emaSeries },
     sma: { sma: smaSeries },
-    macd: { macd: macdSeries },
+    macd: { macd: macdSeries, signal: macdSignalSeries, histogram: macdHistogramSeries },
 };
 
 updateOscillatorScales();
@@ -412,11 +414,19 @@ async function updateIndicator(type) {
         if (myId !== loadId) return;
 
         for (const line of data.lines) {
-            seriesByName[line].setData(
-                data.points
-                    .filter((point) => point[line] !== null)
-                    .map((point) => ({ time: point.time, value: point[line] }))
-            );
+            const points = data.points.filter((point) => point[line] !== null);
+            if (line === 'histogram') {
+                seriesByName[line].setData(points.map((point) => ({
+                    time: point.time,
+                    value: point[line],
+                    color: point[line] >= 0 ? '#26a69a' : '#ef5350',
+                })));
+            } else {
+                seriesByName[line].setData(points.map((point) => ({
+                    time: point.time,
+                    value: point[line],
+                })));
+            }
         }
     } catch (error) {
         console.error(`Ошибка загрузки ${type}:`, error);
@@ -777,7 +787,9 @@ async function init() {
             for (const type in parsed) {
                 if (state.indicators[type]) {
                     state.indicators[type].enabled = parsed[type].enabled;
-                    state.indicators[type].period = parsed[type].period;
+                    if (type !== 'macd') {
+                        state.indicators[type].period = parsed[type].period;
+                    }
 
                     const checkbox = document.getElementById(`chk-${type}`);
                     const periodInput = document.getElementById(`period-${type}`);

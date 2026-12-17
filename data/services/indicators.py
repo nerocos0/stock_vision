@@ -39,13 +39,15 @@ def calculate_rsi(prices, period=14):
     
     return {'rsi': rsi}
 
-def calculate_macd(prices):
-    ema_fast = calculate_ema(prices, 12)['ema']
-    ema_slow = calculate_ema(prices, 26)['ema']
+def calculate_macd(prices, fast=12, slow=26, signal=9):
+    ema_fast = calculate_ema(prices, fast)['ema']
+    ema_slow = calculate_ema(prices, slow)['ema']
 
     macd_line = ema_fast - ema_slow
+    signal_line = calculate_ema(macd_line, signal)['ema']
+    histogram = macd_line - signal_line
 
-    return {'macd': macd_line}
+    return {'macd': macd_line, 'signal': signal_line, 'histogram': histogram}
 
 
 INDICATOR_SPECS = {
@@ -69,8 +71,12 @@ INDICATOR_SPECS = {
     },
     'macd': {
         'func': calculate_macd,
-        'params': {},
-        'lines': ['macd'],
-        'warmup': lambda p: 26 * 4,
+        'params': {
+            'fast': {'default': 12, 'min': 1, 'max': 1000},
+            'slow': {'default': 26, 'min': 1, 'max': 1000},
+            'signal': {'default': 9, 'min': 1, 'max': 1000},
+        },
+        'lines': ['macd', 'signal', 'histogram'],
+        'warmup': lambda p: (p['slow'] + p['signal']) * 4,
     },
 }
