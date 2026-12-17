@@ -17,6 +17,7 @@ const state = {
         rsi: { enabled: false, period: 14 },
         ema: { enabled: false, period: 20 },
         sma: { enabled: false, period: 50 },
+        bollinger: { enabled: false, period: 20 },
         macd: { enabled: false },
     }
 };
@@ -98,6 +99,25 @@ const candleSeries = chart.addCandlestickSeries({
 
 const emaSeries = chart.addLineSeries({ color: '#FF9800', lineWidth: 2 });
 const smaSeries = chart.addLineSeries({ color: '#2196F3', lineWidth: 2 });
+const BOLLINGER_SERIES_OPTIONS = {
+    priceLineVisible: false,
+    lastValueVisible: true,
+};
+const bollingerUpperSeries = chart.addLineSeries({
+    ...BOLLINGER_SERIES_OPTIONS,
+    color: '#26C6DA',
+    lineWidth: 1,
+});
+const bollingerMiddleSeries = chart.addLineSeries({
+    ...BOLLINGER_SERIES_OPTIONS,
+    color: '#FFD54F',
+    lineWidth: 2,
+});
+const bollingerLowerSeries = chart.addLineSeries({
+    ...BOLLINGER_SERIES_OPTIONS,
+    color: '#26C6DA',
+    lineWidth: 1,
+});
 const MACD_SERIES_OPTIONS = {
     priceScaleId: 'macd',
     priceFormat: { type: 'price', precision: 5, minMove: 0.00001 },
@@ -125,6 +145,7 @@ const SERIES_MAP = {
     rsi: { rsi: rsiSeries },
     ema: { ema: emaSeries },
     sma: { sma: smaSeries },
+    bollinger: { upper: bollingerUpperSeries, middle: bollingerMiddleSeries, lower: bollingerLowerSeries },
     macd: { macd: macdSeries, signal: macdSignalSeries, histogram: macdHistogramSeries },
 };
 
@@ -452,7 +473,7 @@ async function updateIndicator(type) {
 }
 
 async function updateAllActiveIndicators() {
-    for (const type of ['rsi', 'ema', 'sma', 'macd']) {
+    for (const type of ['rsi', 'ema', 'sma', 'bollinger', 'macd']) {
         await updateIndicator(type);
     }
 }
@@ -761,7 +782,7 @@ function setupEventListeners() {
         if (!dropMenu.contains(e.target)) dropMenu.classList.remove('open');
     });
 
-    ['rsi', 'ema', 'sma', 'macd'].forEach(type => {
+    ['rsi', 'ema', 'sma', 'bollinger', 'macd'].forEach(type => {
         const checkbox = document.getElementById(`chk-${type}`);
         const periodInput = document.getElementById(`period-${type}`);
 

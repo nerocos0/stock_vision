@@ -93,10 +93,10 @@ class IndicatorParamsTests(APITestCase):
         assert response.data['type'] == ['Обязательный параметр']
 
     def test_unknown_type_returns_400(self):
-        response = self.client.get(self.url, self._params(type='bollinger'))
+        response = self.client.get(self.url, self._params(type='stochastic'))
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert 'bollinger' in response.data['type'][0]
+        assert 'stochastic' in response.data['type'][0]
 
     # symbol и timeframe
     def test_missing_symbol_returns_400(self):
@@ -160,6 +160,67 @@ class IndicatorParamsTests(APITestCase):
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert 'signal' in response.data
 
+    # bollinger
+    def test_bollinger_defaults(self):
+        response = self.client.get(self.url, self._params(type='bollinger'))
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data['params'] == {'period': 20, 'multiplier': 2}
+        assert response.data['lines'] == ['upper', 'middle', 'lower']
+        assert len(response.data['points']) > 0
+        first = response.data['points'][0]
+        assert set(first.keys()) == {'time', 'upper', 'middle', 'lower'}
+        assert first['lower'] <= first['middle'] <= first['upper']
+
+    def test_bollinger_custom_params(self):
+        response = self.client.get(
+            self.url, self._params(type='bollinger', period=10, multiplier=3)
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data['params'] == {'period': 10, 'multiplier': 3}
+        assert len(response.data['points']) > 0
+
+    def test_bollinger_zero_multiplier_collapses_bands(self):
+        response = self.client.get(self.url, self._params(type='bollinger', multiplier=0))
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data['params']['multiplier'] == 0
+        for point in response.data['points']:
+            assert point['upper'] == point['middle'] == point['lower']
+
+    def test_bollinger_multiplier_above_max_returns_400(self):
+        response = self.client.get(self.url, self._params(type='bollinger', multiplier=11))
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert 'multiplier' in response.data
+
+    def test_bollinger_invalid_period_returns_400(self):
+        response = self.client.get(self.url, self._params(type='bollinger', period='abc'))
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert 'period' in response.data
+
+    # warmup
+    def test_warmup_for_each_indicator(self):
+        warmups = {
+            'rsi': (14, 98),
+            'ema': (20, 80),
+            'sma': (50, 49),
+            'bollinger': (20, 19),
+        }
+
+        for indicator_type, (period, expected) in warmups.items():
+            assert INDICATOR_SPECS[indicator_type]['warmup']({'period': period}) == expected
+
+        assert INDICATOR_SPECS['rsi']['warmup']({'period': 5}) == 35
+        assert INDICATOR_SPECS['sma']['warmup']({'period': 1}) == 0
+        assert INDICATOR_SPECS['bollinger']['warmup']({'period': 1}) == 0
+
+        macd_warmup = INDICATOR_SPECS['macd']['warmup']
+        assert macd_warmup({'fast': 12, 'slow': 26, 'signal': 9}) == 140
+        assert macd_warmup({'fast': 100, 'slow': 10, 'signal': 5}) == 420
+
     # формат ответа
     def test_response_envelope_for_rsi(self):
         response = self.client.get(self.url, self._params())
@@ -190,6 +251,7 @@ class IndicatorParamsTests(APITestCase):
             'rsi': ({'period': 14}, ['rsi']),
             'ema': ({'period': 20}, ['ema']),
             'sma': ({'period': 50}, ['sma']),
+            'bollinger': ({'period': 20, 'multiplier': 2}, ['upper', 'middle', 'lower']),
             'macd': ({'fast': 12, 'slow': 26, 'signal': 9}, ['macd', 'signal', 'histogram']),
         }
 

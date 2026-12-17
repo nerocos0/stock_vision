@@ -49,13 +49,21 @@ def calculate_macd(prices, fast=12, slow=26, signal=9):
 
     return {'macd': macd_line, 'signal': signal_line, 'histogram': histogram}
 
+def calculate_bollinger(prices, period=20, multiplier=2):
+    series = pd.Series(prices)
+    middle = series.rolling(window=period).mean()
+    std = series.rolling(window=period).std(ddof=0)
+    upper = middle + std * multiplier
+    lower = middle - std * multiplier
+    return {'upper': upper, 'middle': middle, 'lower': lower}
+
 
 INDICATOR_SPECS = {
     'rsi': {
         'func': calculate_rsi,
         'params': {'period': {'default': 14, 'min': 1, 'max': 1000}},
         'lines': ['rsi'],
-        'warmup': lambda p: p['period'] * 4,
+        'warmup': lambda p: p['period'] * 7,
     },
     'ema': {
         'func': calculate_ema,
@@ -67,7 +75,7 @@ INDICATOR_SPECS = {
         'func': calculate_sma,
         'params': {'period': {'default': 50, 'min': 1, 'max': 1000}},
         'lines': ['sma'],
-        'warmup': lambda p: p['period'] * 4,
+        'warmup': lambda p: p['period'] - 1,
     },
     'macd': {
         'func': calculate_macd,
@@ -77,6 +85,15 @@ INDICATOR_SPECS = {
             'signal': {'default': 9, 'min': 1, 'max': 1000},
         },
         'lines': ['macd', 'signal', 'histogram'],
-        'warmup': lambda p: (p['slow'] + p['signal']) * 4,
+        'warmup': lambda p: 4 * (max(p['fast'], p['slow']) + p['signal']),
     },
+    'bollinger': {
+        'func': calculate_bollinger,
+        'params': {
+            'period': {'default': 20, 'min': 1, 'max': 1000},
+            'multiplier': {'default': 2, 'min': 0, 'max': 10},
+        },
+        'lines': ['upper', 'middle', 'lower'],
+        'warmup': lambda p: p['period'] - 1,
+    }
 }

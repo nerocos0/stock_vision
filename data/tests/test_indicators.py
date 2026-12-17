@@ -3,6 +3,7 @@ from django.test import TestCase
 
 from ..services.indicators import (
     INDICATOR_SPECS,
+    calculate_bollinger,
     calculate_ema,
     calculate_macd,
     calculate_rsi,
@@ -37,6 +38,22 @@ class IndicatorsLogicTests(TestCase):
             if val is not None:
                 self.assertTrue(0 <= val <= 100)
 
+    def test_bollinger_calculation(self):
+        result = calculate_bollinger([1.0, 2.0, 3.0, 4.0], period=3, multiplier=2)
+
+        self.assertEqual(set(result.keys()), {'upper', 'middle', 'lower'})
+        self.assertTrue(math.isnan(result['middle'].iloc[0]))
+        self.assertTrue(math.isnan(result['upper'].iloc[1]))
+
+        std = math.sqrt(2 / 3)
+        self.assertAlmostEqual(float(result['middle'].iloc[2]), 2.0, places=6)
+        self.assertAlmostEqual(float(result['upper'].iloc[2]), 2.0 + 2 * std, places=6)
+        self.assertAlmostEqual(float(result['lower'].iloc[2]), 2.0 - 2 * std, places=6)
+
+        collapsed = calculate_bollinger([1.0, 2.0, 3.0], period=3, multiplier=0)
+        self.assertAlmostEqual(float(collapsed['upper'].iloc[2]), 2.0, places=6)
+        self.assertAlmostEqual(float(collapsed['lower'].iloc[2]), 2.0, places=6)
+
     def test_macd_calculation(self):
         result = calculate_macd(self.prices, fast=2, slow=4, signal=2)
 
@@ -51,6 +68,7 @@ class IndicatorsLogicTests(TestCase):
             'rsi': calculate_rsi(self.prices, period=3),
             'ema': calculate_ema(self.prices, period=3),
             'sma': calculate_sma(self.prices, period=3),
+            'bollinger': calculate_bollinger(self.prices, period=3),
             'macd': calculate_macd(self.prices),
         }
 
