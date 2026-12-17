@@ -98,9 +98,27 @@ const candleSeries = chart.addCandlestickSeries({
 
 const emaSeries = chart.addLineSeries({ color: '#FF9800', lineWidth: 2 });
 const smaSeries = chart.addLineSeries({ color: '#2196F3', lineWidth: 2 });
-const macdSeries = chart.addLineSeries({ color: '#E91E63', lineWidth: 2, priceScaleId: 'macd' });
-const macdSignalSeries = chart.addLineSeries({ color: '#FFC107', lineWidth: 2, priceScaleId: 'macd' });
-const macdHistogramSeries = chart.addHistogramSeries({ color: '#26a69a', priceScaleId: 'macd' });
+const MACD_SERIES_OPTIONS = {
+    priceScaleId: 'macd',
+    priceFormat: { type: 'price', precision: 5, minMove: 0.00001 },
+    priceLineVisible: false,
+    lastValueVisible: true,
+};
+// гистограмма создаётся раньше линий, чтобы линии рисовались поверх неё
+const macdHistogramSeries = chart.addHistogramSeries({
+    ...MACD_SERIES_OPTIONS,
+    color: '#26a69a',
+});
+const macdSeries = chart.addLineSeries({
+    ...MACD_SERIES_OPTIONS,
+    color: '#E91E63',
+    lineWidth: 2,
+});
+const macdSignalSeries = chart.addLineSeries({
+    ...MACD_SERIES_OPTIONS,
+    color: '#FFC107',
+    lineWidth: 2,
+});
 const rsiSeries = chart.addLineSeries({ color: '#7E57C2', lineWidth: 2, priceScaleId: 'rsi' });
 
 const SERIES_MAP = {
