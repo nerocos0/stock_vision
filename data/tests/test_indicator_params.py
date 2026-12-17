@@ -138,6 +138,28 @@ class IndicatorParamsTests(APITestCase):
         assert zero.status_code == status.HTTP_200_OK
         assert other.data == zero.data
 
+    def test_macd_accepts_custom_params(self):
+        response = self.client.get(
+            self.url, self._params(type='macd', fast=5, slow=10, signal=3)
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data['params'] == {'fast': 5, 'slow': 10, 'signal': 3}
+        assert response.data['lines'] == ['macd', 'signal', 'histogram']
+        assert len(response.data['points']) > 0
+
+    def test_macd_param_not_a_number_returns_400(self):
+        response = self.client.get(self.url, self._params(type='macd', fast='abc'))
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert 'fast' in response.data
+
+    def test_macd_param_out_of_range_returns_400(self):
+        response = self.client.get(self.url, self._params(type='macd', signal=0))
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert 'signal' in response.data
+
     # формат ответа
     def test_response_envelope_for_rsi(self):
         response = self.client.get(self.url, self._params())
@@ -168,7 +190,7 @@ class IndicatorParamsTests(APITestCase):
             'rsi': ({'period': 14}, ['rsi']),
             'ema': ({'period': 20}, ['ema']),
             'sma': ({'period': 50}, ['sma']),
-            'macd': ({}, ['macd']),
+            'macd': ({'fast': 12, 'slow': 26, 'signal': 9}, ['macd', 'signal', 'histogram']),
         }
 
         for indicator_type, (params, lines) in expected.items():
@@ -200,6 +222,25 @@ class IndicatorParamsTests(APITestCase):
         assert response.data['params'] == {'period': 50}
         assert response.data['points'] == []
 
+    def test_partial_nulls_in_multi_line_point(self):
+        def fake_macd(prices, **kwargs):
+            n = len(prices)
+            return {
+                'macd': [None] + [1.23456789] * (n - 1),
+                'signal': [None] * n,
+                'histogram': [None] + [-0.5] * (n - 1),
+            }
+
+        with mock.patch.dict(INDICATOR_SPECS['macd'], {'func': fake_macd}):
+            response = self.client.get(self.url, self._params(type='macd'))
+
+        assert response.status_code == status.HTTP_200_OK
+        points = response.data['points']
+        assert len(points) == 39
+        assert points[0]['signal'] is None
+        assert points[0]['histogram'] == -0.5
+        assert points[0]['macd'] == 1.234568
+
     def test_empty_range_returns_empty_points(self):
         response = self.client.get(self.url, self._params(**{
             'from': (self.dt - timedelta(days=20)).strftime('%Y-%m-%d %H:%M:%S'),
@@ -213,11 +254,19 @@ class IndicatorParamsTests(APITestCase):
         response = self.client.get(self.url, self._params(type='macd', period='abc', foo='bar'))
 
         assert response.status_code == status.HTTP_200_OK
-        assert response.data['params'] == {}
+        assert response.data['params'] == {'fast': 12, 'slow': 26, 'signal': 9}
 
     def test_cache_separates_different_periods(self):
         first = self.client.get(self.url, self._params(period=5))
         second = self.client.get(self.url, self._params(period=10))
+
+        assert first.status_code == status.HTTP_200_OK
+        assert second.status_code == status.HTTP_200_OK
+        assert first.data['params'] != second.data['params']
+
+    def test_cache_separates_macd_params(self):
+        first = self.client.get(self.url, self._params(type='macd', fast=5))
+        second = self.client.get(self.url, self._params(type='macd', fast=10))
 
         assert first.status_code == status.HTTP_200_OK
         assert second.status_code == status.HTTP_200_OK
