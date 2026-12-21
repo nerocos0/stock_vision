@@ -68,8 +68,8 @@ def save_realtime_candle(symbol, timeframe, candle_data):
 
 
 
-#блок получения и сохранения в бд семи-реалтайм свечей с TwelveData api запросами раз в 5 минут(запасной источник реалтайм свечей)
-@shared_task
+# Получение и сохранение в бд семи-реалтайм свечей с TwelveData api запросами раз в 5 минут(запасной источник реалтайм свечей)
+@shared_task(ignore_result=True, expires=240)
 def update_realtime_all_candles():
     """
     Celery задача.
@@ -80,12 +80,13 @@ def update_realtime_all_candles():
     active_instruments = Instrument.objects.filter(is_active=True)
 
     for instrument in active_instruments:
-        try:
-            logger.info(f'Обновляю 5m свечи для {instrument}')
-            update_realtime_5m_candles(instrument.code)
-        except Exception as e:
-            logger.error(f'Ошибка обновления 5m свечей для {instrument}: {e}')
-            continue
+        if instrument.twelvedata_symbol:
+            try:
+                logger.info(f'TwelveData: Обновляю 5m свечи для {instrument}')
+                update_realtime_5m_candles(instrument.code)
+            except Exception as e:
+                logger.error(f'Ошибка обновления 5m свечей для {instrument}: {e}')
+                continue
 
         try:
             logger.info(f'Обновляю остальные свечи для {instrument}')

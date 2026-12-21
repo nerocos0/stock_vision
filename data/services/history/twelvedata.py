@@ -50,7 +50,7 @@ class TwelveDataService(HistoryService):
             'outputsize': outputsize,
             'timezone': 'UTC'
         }
-        response = requests.get(url, params=params)
+        response = requests.get(url, params=params, timeout=(5, 20))
         response.raise_for_status()
         data = response.json()
         if data.get('status') != 'error' and 'values' in data:
