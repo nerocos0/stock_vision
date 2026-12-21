@@ -5,10 +5,10 @@ from datetime import UTC, datetime, timedelta
 from django.test import TestCase
 
 from data.models import Candle, Instrument
-from data.tasks import update_realtime_5m_candles, update_realtime_other_candles
+from data.tasks import _aggregate_higher_timeframes, _sync_twelvedata_5m
 
 
-class UpdateRealtime5mCandlesTests(TestCase):
+class SyncTwelveData5mTests(TestCase):
     def setUp(self):
         self.instrument = Instrument.objects.create(
             code='EURUSD',
@@ -38,7 +38,7 @@ class UpdateRealtime5mCandlesTests(TestCase):
         ]
         mock_get_service.return_value = mock_service
 
-        update_realtime_5m_candles(self.instrument.code)
+        _sync_twelvedata_5m(self.instrument.code)
 
         loaded = Candle.objects.get(
             instrument=self.instrument,
@@ -63,7 +63,7 @@ class UpdateRealtime5mCandlesTests(TestCase):
         ]
         mock_get_service.return_value = mock_service
 
-        update_realtime_5m_candles(self.instrument.code)
+        _sync_twelvedata_5m(self.instrument.code)
 
         self.assertFalse(
             Candle.objects.filter(
@@ -74,7 +74,7 @@ class UpdateRealtime5mCandlesTests(TestCase):
         )
 
 
-class UpdateRealtimeOtherCandlesTests(TestCase):
+class AggregateHigherTimeframesTests(TestCase):
     def setUp(self):
         self.instrument = Instrument.objects.create(
             code='EURUSD',
@@ -103,7 +103,7 @@ class UpdateRealtimeOtherCandlesTests(TestCase):
         mock_now.return_value = datetime(2026, 12, 16, 14, 5, tzinfo=UTC)
         self._create_5m_candles(datetime(2026, 12, 16, 13, 0, tzinfo=UTC), 12)
 
-        update_realtime_other_candles(self.instrument)
+        _aggregate_higher_timeframes(self.instrument)
 
         hour = Candle.objects.get(
             instrument=self.instrument,
@@ -129,7 +129,7 @@ class UpdateRealtimeOtherCandlesTests(TestCase):
         )
         self._create_5m_candles(datetime(2026, 12, 16, 13, 0, tzinfo=UTC), 12)
 
-        update_realtime_other_candles(self.instrument)
+        _aggregate_higher_timeframes(self.instrument)
 
         hour = Candle.objects.get(
             instrument=self.instrument,
@@ -152,7 +152,7 @@ class UpdateRealtimeOtherCandlesTests(TestCase):
         )
         self._create_5m_candles(datetime(2026, 12, 16, 12, 0, tzinfo=UTC), 24)
 
-        update_realtime_other_candles(self.instrument)
+        _aggregate_higher_timeframes(self.instrument)
 
         hours = list(
             Candle.objects.filter(instrument=self.instrument, timeframe='1h')
@@ -177,7 +177,7 @@ class UpdateRealtimeOtherCandlesTests(TestCase):
         mock_now.return_value = datetime(2026, 12, 16, 16, 5, tzinfo=UTC)
         self._create_5m_candles(datetime(2026, 12, 16, 12, 0, tzinfo=UTC), 48)
 
-        update_realtime_other_candles(self.instrument)
+        _aggregate_higher_timeframes(self.instrument)
 
         block = Candle.objects.get(
             instrument=self.instrument,

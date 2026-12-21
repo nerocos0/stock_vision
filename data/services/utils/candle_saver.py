@@ -1,5 +1,5 @@
-from datetime import datetime, timezone
 from decimal import Decimal
+from datetime import datetime, timezone
 
 from data.models import Candle, Instrument
 
@@ -14,9 +14,11 @@ INTERVAL_DATE_FORMAT = {
 }
 
 
-def validate_candles_for_db(candles, code, interval):
+def build_candles_for_db(candles, code, interval):
+    """Преобразует словари свечей в модели Candle, пропуская выходные."""
     instrument = Instrument.objects.get(code=code)
-    models_list = []
+    candles_for_db = []
+
     for candle in candles:
         dt = candle['datetime']
 
@@ -27,11 +29,11 @@ def validate_candles_for_db(candles, code, interval):
         is_friday_after_21 = (dt.weekday() == 4 and dt.hour >= 21)
         is_saturday = (dt.weekday() == 5)
         is_sunday_before_open = (dt.weekday() == 6 and dt.hour < 22)
-        
+
         if is_friday_after_21 or is_saturday or is_sunday_before_open:
             continue
 
-        new_instance = Candle(
+        candle_model = Candle(
             instrument=instrument,
             timeframe=interval,
             datetime=dt,
@@ -40,5 +42,6 @@ def validate_candles_for_db(candles, code, interval):
             low_price=Decimal(candle['low']),
             close_price=Decimal(candle['close']),
         )
-        models_list.append(new_instance)
-    return models_list
+        candles_for_db.append(candle_model)
+
+    return candles_for_db
