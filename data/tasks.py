@@ -133,13 +133,12 @@ def update_realtime_5m_candles(code):
         code=code,
         interval=timeframe
     )
-    if validated_candles:
-        Candle.objects.bulk_create(
-            validated_candles, 
-            update_conflicts=True, 
-            unique_fields=['instrument', 'timeframe', 'datetime'],
-            update_fields=['open_price', 'high_price', 'low_price', 'close_price']
-        )
+
+    current_bucket = now.replace(minute=(now.minute // 5) * 5, second=0, microsecond=0)
+    closed_candles = [c for c in validated_candles if c.datetime < current_bucket]
+
+    if closed_candles:
+        Candle.objects.bulk_create(closed_candles, ignore_conflicts=True)
 
 #пока сделаем для 4h базовый интервал(00:00-04:00-08:00.....)
 #потом будем фильтровать для разных инструментов, ибо например для XAUUSD нужно 01:00-05:00-09:00.....
