@@ -4,7 +4,7 @@ import math
 import json
 import logging
 import hashlib
-from calendar import timegm
+from types import SimpleNamespace
 from datetime import datetime, UTC
 from functools import cached_property
 
@@ -15,6 +15,8 @@ from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 from django_filters.rest_framework import DjangoFilterBackend
+from redis.backoff import NoBackoff
+from redis.retry import Retry
 from rest_framework import filters, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -34,7 +36,40 @@ MAX_LIMIT_CANDLES = 10000
 
 logger = logging.getLogger(__name__)
 
-redis_client = redis.Redis(host=os.getenv('REDIS_HOST', 'localhost'), port=6379, db=0)
+
+redis_client = redis.Redis(
+    host=os.getenv('REDIS_HOST', 'localhost'),
+    port=6379,
+    db=0,
+    socket_timeout=1,
+    socket_connect_timeout=1,
+    retry=Retry(NoBackoff(), 0),
+)
+
+
+def get_live_candle(symbol, timeframe):
+    try:
+        raw = redis_client.get(f"candle:{symbol}:{timeframe}")
+    except redis.RedisError as e:
+        logger.warning(f"Живая свеча недоступна: {e}")
+        return None
+
+    if raw is None:
+        return None
+
+    try:
+        candle = json.loads(raw)
+        dt = datetime.strptime(candle["time"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+        return SimpleNamespace(
+            datetime=dt,
+            open=float(candle["open"]),
+            high=float(candle["high"]),
+            low=float(candle["low"]),
+            close=float(candle["close"]),
+        )
+    except (ValueError, KeyError, TypeError) as e:
+        logger.warning(f"Некорректная живая свеча в Redis: {e}")
+        return None
 
 
 class DateParseMixin:
@@ -164,14 +199,17 @@ class CandleView(DateParseMixin, ReadOnlyModelViewSet):
         symbol = self._params['symbol']
         timeframe = self._params['timeframe']
 
-        raw = redis_client.get(f"candle:{symbol}:{timeframe}")
-        if raw is None:
+        live_candle = get_live_candle(symbol, timeframe)
+        if live_candle is None:
             return Response({"detail": "Нет данных"}, status=status.HTTP_404_NOT_FOUND)
 
-        candle = json.loads(raw)
-        dt = datetime.strptime(candle["time"], "%Y-%m-%d %H:%M:%S")
-        candle["time"] = timegm(dt.timetuple())
-        return Response(candle)
+        return Response({
+            'open': live_candle.open,
+            'high': live_candle.high,
+            'low': live_candle.low,
+            'close': live_candle.close,
+            'time': int(live_candle.datetime.timestamp()),
+        })
 
 
 class InstrumentView(ReadOnlyModelViewSet):
@@ -274,30 +312,32 @@ class IndicatorView(DateParseMixin, APIView):
             'internal_params': self._parse_indicator_params(spec=INDICATOR_SPECS.get(qp.get('type')), qp=qp),
         }
 
-    def _indicators_cache_key(self, params):
+    def _indicators_cache_key(self, params, live_candle):
         from_ts = int(params['from_dt'].timestamp()) if params['from_dt'] else '-'
         to_ts = int(params['to_dt'].timestamp()) if params['to_dt'] else '-'
         params_part = ':'.join(f'{k}={v}' for k, v in sorted(params['internal_params'].items()))
-        raw = f"indicators:v2:{params['indicator_type']}:{params['symbol']}:{params['timeframe']}:{from_ts}:{to_ts}:{params_part}"
+        live_part = f"live={int(live_candle.datetime.timestamp())}:{live_candle.close}" if live_candle else "live=-"
+        raw = f"indicators:v2:{params['indicator_type']}:{params['symbol']}:{params['timeframe']}:{from_ts}:{to_ts}:{params_part}:{live_part}"
         return 'indicators:' + hashlib.md5(raw.encode()).hexdigest()
 
     def get(self, request):
         params = self._params
-        cache_key = self._indicators_cache_key(params)
+        live_candle = get_live_candle(params['symbol'], params['timeframe'])
+        cache_key = self._indicators_cache_key(params, live_candle)
 
         cached_data = cache.get(cache_key)
         if cached_data is not None:
             logger.debug(f"ВЗЯЛИ ИЗ КЭША: {cache_key}")
             return Response(cached_data)
 
-        indicators_data = self._get_indicators_data(params)
+        indicators_data = self._get_indicators_data(params, live_candle)
 
         cache.set(cache_key, indicators_data, timeout=240)
 
         return Response(indicators_data)
 
 
-    def _get_indicators_data(self, params):
+    def _get_indicators_data(self, params, live_candle):
         spec = INDICATOR_SPECS[params['indicator_type']]
         inner_params = params['internal_params']
         symbol = params['symbol']
@@ -316,6 +356,13 @@ class IndicatorView(DateParseMixin, APIView):
             datetime__lte=to_dt,
             datetime__gte=from_dt
             ).order_by('datetime'))
+
+        if (live_candle and from_dt <= live_candle.datetime <= to_dt
+                and (not main_candles or live_candle.datetime > main_candles[-1].datetime)):
+            main_candles.append(SimpleNamespace(
+                datetime=live_candle.datetime,
+                close_price=live_candle.close,
+            ))
 
         count_main_candles = len(main_candles)
 

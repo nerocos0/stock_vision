@@ -278,7 +278,7 @@ async function updateChart() {
             const last = allCandles[allCandles.length - 1];
             if (!last || currentCandle.time > last.time) {
                 allCandles.push(currentCandle);
-            } else if (currentCandle.time === last.time) {
+            } else if (currentCandle.time === last.time && (timeframe === '1h' || timeframe === '4h')) {
                 allCandles[allCandles.length - 1] = currentCandle;
             }
         }
