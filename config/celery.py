@@ -12,7 +12,7 @@ app.autodiscover_tasks()
 
 app.conf.beat_schedule = {
     'update-candles-every-5-minutes': {
-        'task': 'data.tasks.update_realtime_all_candles',
+        'task': 'data.tasks.sync_twelvedata_candles',
         'schedule': crontab(minute='*/5'),
     },
     'sync-economic-calendar-every-hour': {

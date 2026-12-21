@@ -2,7 +2,7 @@ import json
 from calendar import timegm
 from datetime import datetime
 
-from data.tasks import save_realtime_candle
+from data.tasks import save_biquote_candle
 
 
 class CandleAggregator():
@@ -44,7 +44,7 @@ class CandleAggregator():
     def _close_candle(self, candle, symbol, tf_name):
         self.logger.info(f"СВЕЧА {tf_name} ЗАКРЫЛАСЬ: {candle}")
         try:
-            save_realtime_candle.delay(symbol, tf_name, candle)
+            save_biquote_candle.delay(symbol, tf_name, candle)
         except Exception as e:
             self.logger.error(f"Не удалось отправить задачу в Celery: {e}")
 

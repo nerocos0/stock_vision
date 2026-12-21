@@ -1,39 +1,47 @@
+"""
+Celery-задачи обновления данных.
+
+Свечи:
+1. biquote (основной) — агрегатор тиков отправляет закрытые свечи
+   в save_biquote_candle. Пишет 5m/1h/4h/1day из тиков и всегда перезаписывает.
+2. TwelveData (запасной) — sync_twelvedata_candles раз в 5 минут:
+   - _sync_twelvedata_5m вставляет только отсутствующие закрытые 5m;
+   - _aggregate_higher_timeframes пересчитывает 1h/4h из 5m от предыдущего
+     бакета или последней свечи в БД, закрывая пропуски.
+
+Экономический календарь:
+- sync_economic_calendar обновляет события с внешнего API biquote.
+"""
+
 import logging
-from celery import shared_task
 from datetime import datetime, timedelta, UTC
+
+from celery import shared_task
+from django.core.exceptions import ObjectDoesNotExist
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
-from django.core.exceptions import ObjectDoesNotExist
 
-from .models import EconomicEvent
-from .models import Candle, Instrument
-
-from .services.factory import DataServiceFactory
-from .services.utils.candle_saver import validate_candles_for_db
+from .models import Candle, EconomicEvent, Instrument
 from .services.aggregators.candle_aggregator import aggregate_candles
-from .services.calendar import get_economic_calendar, BiquoteError
-
-
-class UpdateRealtimeError(Exception):
-    """Базовая ошибка realtime обновления свечей"""
-
-class UpdateRealtime5mCandlesError(UpdateRealtimeError):
-    """Не удалось обновить 5m свечи"""
-
-class UpdateRealtimeOtherCandlesError(UpdateRealtimeError):
-    """Не удалось обновить остальные свечи свечи"""
+from .services.calendar import BiquoteError, get_economic_calendar
+from .services.factory import DataServiceFactory
+from .services.utils.candle_saver import build_candles_for_db
 
 
 logger = logging.getLogger(__name__)
 
 
+class TwelveDataCandlesError(Exception):
+    """Не удалось получить или сохранить свечи TwelveData."""
 
-#сохранение уже закрытых свечей в бд полученных реалтайм по тикам с biquote с помощью websocets(основной источник реалтайм свечей)
+
+# Biquote: закрытые свечи из тиков
 @shared_task(ignore_result=True)
-def save_realtime_candle(symbol, timeframe, candle_data):
+def save_biquote_candle(symbol, timeframe, candle_data):
     """
     Celery задача.
-    Сохраняет закрытую свечу в бд.
+    Сохраняет одну закрытую свечу, собранную из тиков biquote.
+    Агрегатор вызывает её на каждый закрытый таймфрейм.
     Принимает код инструмента, таймфрейм и словарь с полями: open, high, low, close, time.
     """
     try:
@@ -48,8 +56,8 @@ def save_realtime_candle(symbol, timeframe, candle_data):
             candle_time = datetime.fromisoformat(candle_time)
 
         if timezone.is_naive(candle_time):
-            candle_time = timezone.make_aware(candle_time, UTC)        
-        
+            candle_time = timezone.make_aware(candle_time, UTC)
+
         Candle.objects.update_or_create(
             instrument=instrument,
             timeframe=timeframe,
@@ -67,15 +75,14 @@ def save_realtime_candle(symbol, timeframe, candle_data):
         raise
 
 
-
-# Получение и сохранение в бд семи-реалтайм свечей с TwelveData api запросами раз в 5 минут(запасной источник реалтайм свечей)
+# TwelveData: пропуски 5m и пересчёт 1h/4h
 @shared_task(ignore_result=True, expires=240)
-def update_realtime_all_candles():
+def sync_twelvedata_candles():
     """
     Celery задача.
-    Обновляет свечи всех таймфреймов(до 1d) всех инструментов и записывает их в бд.
+    Раз в 5 минут: заполняет пропуски 5m (если есть тикер TwelveData) и пересчитывает 1h/4h
+    у активных инструментов.
     """
-
     logger.info('Запуск обновления свечей')
     active_instruments = Instrument.objects.filter(is_active=True)
 
@@ -83,25 +90,26 @@ def update_realtime_all_candles():
         if instrument.twelvedata_symbol:
             try:
                 logger.info(f'TwelveData: Обновляю 5m свечи для {instrument}')
-                update_realtime_5m_candles(instrument.code)
+                _sync_twelvedata_5m(instrument.code)
             except Exception as e:
                 logger.error(f'Ошибка обновления 5m свечей для {instrument}: {e}')
                 continue
 
         try:
-            logger.info(f'Обновляю остальные свечи для {instrument}')
-            update_realtime_other_candles(instrument)
+            logger.info(f'Пересчитываю 1h и 4h для {instrument}')
+            _aggregate_higher_timeframes(instrument)
         except Exception as e:
-            logger.error(f'Ошибка обновления остальных свечей для {instrument}: {e}')
+            logger.error(f'Ошибка пересчёта 1h/4h для {instrument}: {e}')
 
         logger.info(f'Успешно обновились все свечи {instrument}')
 
-def update_realtime_5m_candles(code):
+
+def _sync_twelvedata_5m(code):
     """
-    Обновляет и записывает в бд реалтайм 5м свечу.
+    Запрашивает 5m у TwelveData и вставляет только те закрытые свечи,
+    которых ещё нет в БД.
     Принимает код инструмента.
     """
-
     timeframe = '5min'
     now = timezone.now()
     end_date_str = now.strftime('%Y-%m-%d %H:%M:%S')
@@ -109,9 +117,12 @@ def update_realtime_5m_candles(code):
     try:
         instrument = Instrument.objects.get(code=code, is_active=True)
     except ObjectDoesNotExist:
-        raise UpdateRealtime5mCandlesError(f'Инструмент {code} не найден или неактивен')
+        raise TwelveDataCandlesError(f'Инструмент {code} не найден или неактивен')
 
-    last_5m_candle = Candle.objects.filter(instrument=instrument, timeframe=timeframe).order_by('-datetime').first()
+    last_5m_candle = Candle.objects.filter(
+        instrument=instrument,
+        timeframe=timeframe,
+    ).order_by('-datetime').first()
     if last_5m_candle and last_5m_candle.datetime < now:
         start_date = last_5m_candle.datetime.strftime('%Y-%m-%d %H:%M:%S')
     else:
@@ -126,35 +137,33 @@ def update_realtime_5m_candles(code):
             to_date=end_date_str,
         )
     except Exception as e:
-        raise UpdateRealtime5mCandlesError(f"Ошибка API при получении 5m для {code}: {e}") from e
+        raise TwelveDataCandlesError(f"Ошибка API при получении 5m для {code}: {e}") from e
 
-    validated_candles = validate_candles_for_db(
+    candles_for_db = build_candles_for_db(
         candles=new_5m_candles,
         code=code,
-        interval=timeframe
+        interval=timeframe,
     )
 
     current_bucket = now.replace(minute=(now.minute // 5) * 5, second=0, microsecond=0)
-    closed_candles = [c for c in validated_candles if c.datetime < current_bucket]
+    closed_candles = [c for c in candles_for_db if c.datetime < current_bucket]
 
     if closed_candles:
         Candle.objects.bulk_create(closed_candles, ignore_conflicts=True)
 
-def update_realtime_other_candles(instrument):
-    """
-    Записывает в бд обновленные свечи(свыше 5min), агрегированные из 5m свечей.
-    Принимает инструмент.
-    """
+
+def _aggregate_higher_timeframes(instrument):
+    """Пересчитывает 1h и 4h из 5m для инструмента."""
     now = timezone.now()
 
-    aggregate_and_save_in_db_candles(
+    _save_aggregated_candles(
         instrument=instrument,
         timeframe='1h',
         delta=timedelta(hours=1),
         now=now,
     )
 
-    aggregate_and_save_in_db_candles(
+    _save_aggregated_candles(
         instrument=instrument,
         timeframe='4h',
         delta=timedelta(hours=4),
@@ -162,20 +171,20 @@ def update_realtime_other_candles(instrument):
     )
 
 
-# пока сделаем для 4h базовый интервал(00:00-04:00-08:00.....)
-# потом будем фильтровать для разных инструментов, ибо например для XAUUSD нужно 01:00-05:00-09:00.....
 def _bucket_start(now, timeframe):
     """Начало текущего бакета для таймфрейма 1h или 4h."""
     if timeframe == '1h':
         return now.replace(minute=0, second=0, microsecond=0)
 
+    # Пока базовый интервал 4h: 00:00-04:00-08:00...
+    # Позже для разных инструментов понадобится сдвиг, например для XAUUSD: 01:00-05:00-09:00...
     hour_block = (now.hour // 4) * 4
     return now.replace(hour=hour_block, minute=0, second=0, microsecond=0)
 
 
-def aggregate_and_save_in_db_candles(instrument, timeframe, delta, now):
+def _save_aggregated_candles(instrument, timeframe, delta, now):
     """
-    Агрегирует и записывает реалтайм свечи в бд.
+    Агрегирует 5m в указанный таймфрейм и сохраняет.
     Пересчитывает предыдущий и текущий бакет, а если последняя свеча старше
     предыдущего бакета — все пропущенные бакеты начиная с неё.
     """
@@ -198,27 +207,25 @@ def aggregate_and_save_in_db_candles(instrument, timeframe, delta, now):
         return
 
     aggregated_data = aggregate_candles(candles_for_aggregate, timeframe)
-    validated_candles = validate_candles_for_db(
+    candles_for_db = build_candles_for_db(
         candles=aggregated_data,
         code=instrument.code,
         interval=timeframe,
     )
 
-    if validated_candles:
+    if candles_for_db:
         Candle.objects.bulk_create(
-            validated_candles,
+            candles_for_db,
             update_conflicts=True,
             unique_fields=['instrument', 'timeframe', 'datetime'],
             update_fields=['open_price', 'high_price', 'low_price', 'close_price'],
         )
-#конец блока запасного источника реалтайм свечей
 
 
-#Создание или обновление экономического словаря в бд, полученного с внешнего api biquote(скрипт получения в services)
+# Экономический календарь
 @shared_task
 def sync_economic_calendar():
-    """Celery задача. Создает или обновляет записи в таблице экономического календаря в бд"""
-
+    """Celery задача. Создаёт или обновляет события экономического календаря в БД."""
     logger.info("Начинаю синхронизацию экономического календаря...")
 
     try:
@@ -234,7 +241,7 @@ def sync_economic_calendar():
         event_time = parse_datetime(event['time'])
 
         obj, created = EconomicEvent.objects.update_or_create(
-            event_id = event['eventId'],
+            event_id=event['eventId'],
             defaults={
                 'time': event_time,
                 'country': event['countryCode'],
@@ -244,7 +251,7 @@ def sync_economic_calendar():
                 'actual': event.get('actual'),
                 'forecast': event.get('forecast'),
                 'previous': event.get('previous'),
-                'unit': event.get('unit', ''),                
+                'unit': event.get('unit', ''),
             }
         )
 
@@ -253,4 +260,4 @@ def sync_economic_calendar():
         else:
             updated_count += 1
 
-    logger.info(f"Синхронизация завершена. Создано: {created_count}, Обновлено: {updated_count}")        
+    logger.info(f"Синхронизация завершена. Создано: {created_count}, Обновлено: {updated_count}")
