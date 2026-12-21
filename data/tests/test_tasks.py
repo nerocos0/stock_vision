@@ -1,11 +1,11 @@
 from decimal import Decimal
-from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
+from datetime import UTC, datetime, timedelta
 
 from django.test import TestCase
 
 from data.models import Candle, Instrument
-from data.tasks import update_realtime_5m_candles
+from data.tasks import update_realtime_5m_candles, update_realtime_other_candles
 
 
 class UpdateRealtime5mCandlesTests(TestCase):
@@ -72,3 +72,117 @@ class UpdateRealtime5mCandlesTests(TestCase):
                 datetime=datetime(2026, 12, 16, 12, 5, tzinfo=UTC),
             ).exists()
         )
+
+
+class UpdateRealtimeOtherCandlesTests(TestCase):
+    def setUp(self):
+        self.instrument = Instrument.objects.create(
+            code='EURUSD',
+            name='EUR / USD',
+            instrument_type='FOREX',
+            twelvedata_symbol='EUR/USD',
+            biquote_symbol='EURUSD',
+        )
+
+    def _create_5m_candles(self, start, count, base_price=Decimal('1.1000')):
+        step = Decimal('0.0010')
+        for i in range(count):
+            price = base_price + step * i
+            Candle.objects.create(
+                instrument=self.instrument,
+                timeframe='5min',
+                datetime=start + timedelta(minutes=5 * i),
+                open_price=price,
+                high_price=price + Decimal('0.0005'),
+                low_price=price - Decimal('0.0005'),
+                close_price=price + Decimal('0.0002'),
+            )
+
+    @patch('data.tasks.timezone.now')
+    def test_reaggregates_previous_hour(self, mock_now):
+        mock_now.return_value = datetime(2026, 12, 16, 14, 5, tzinfo=UTC)
+        self._create_5m_candles(datetime(2026, 12, 16, 13, 0, tzinfo=UTC), 12)
+
+        update_realtime_other_candles(self.instrument)
+
+        hour = Candle.objects.get(
+            instrument=self.instrument,
+            timeframe='1h',
+            datetime=datetime(2026, 12, 16, 13, 0, tzinfo=UTC),
+        )
+        self.assertAlmostEqual(float(hour.open_price), 1.1000, places=6)
+        self.assertAlmostEqual(float(hour.high_price), 1.1115, places=6)
+        self.assertAlmostEqual(float(hour.low_price), 1.0995, places=6)
+        self.assertAlmostEqual(float(hour.close_price), 1.1112, places=6)
+
+    @patch('data.tasks.timezone.now')
+    def test_updates_previous_hour_when_it_is_the_last_candle(self, mock_now):
+        mock_now.return_value = datetime(2026, 12, 16, 14, 5, tzinfo=UTC)
+        Candle.objects.create(
+            instrument=self.instrument,
+            timeframe='1h',
+            datetime=datetime(2026, 12, 16, 13, 0, tzinfo=UTC),
+            open_price=Decimal('1.1000'),
+            high_price=Decimal('1.1050'),
+            low_price=Decimal('1.0950'),
+            close_price=Decimal('1.1000'),
+        )
+        self._create_5m_candles(datetime(2026, 12, 16, 13, 0, tzinfo=UTC), 12)
+
+        update_realtime_other_candles(self.instrument)
+
+        hour = Candle.objects.get(
+            instrument=self.instrument,
+            timeframe='1h',
+            datetime=datetime(2026, 12, 16, 13, 0, tzinfo=UTC),
+        )
+        self.assertAlmostEqual(float(hour.close_price), 1.1112, places=6)
+
+    @patch('data.tasks.timezone.now')
+    def test_fills_gaps_back_to_last_candle(self, mock_now):
+        mock_now.return_value = datetime(2026, 12, 16, 14, 5, tzinfo=UTC)
+        Candle.objects.create(
+            instrument=self.instrument,
+            timeframe='1h',
+            datetime=datetime(2026, 12, 16, 11, 0, tzinfo=UTC),
+            open_price=Decimal('1.1000'),
+            high_price=Decimal('1.1100'),
+            low_price=Decimal('1.0900'),
+            close_price=Decimal('1.1050'),
+        )
+        self._create_5m_candles(datetime(2026, 12, 16, 12, 0, tzinfo=UTC), 24)
+
+        update_realtime_other_candles(self.instrument)
+
+        hours = list(
+            Candle.objects.filter(instrument=self.instrument, timeframe='1h')
+            .order_by('datetime')
+            .values_list('datetime', flat=True)
+        )
+        expected = [
+            datetime(2026, 12, 16, hour, 0, tzinfo=UTC)
+            for hour in (11, 12, 13)
+        ]
+        self.assertEqual(hours, expected)
+
+        untouched = Candle.objects.get(
+            instrument=self.instrument,
+            timeframe='1h',
+            datetime=datetime(2026, 12, 16, 11, 0, tzinfo=UTC),
+        )
+        self.assertEqual(untouched.close_price, Decimal('1.1050'))
+
+    @patch('data.tasks.timezone.now')
+    def test_reaggregates_previous_4h(self, mock_now):
+        mock_now.return_value = datetime(2026, 12, 16, 16, 5, tzinfo=UTC)
+        self._create_5m_candles(datetime(2026, 12, 16, 12, 0, tzinfo=UTC), 48)
+
+        update_realtime_other_candles(self.instrument)
+
+        block = Candle.objects.get(
+            instrument=self.instrument,
+            timeframe='4h',
+            datetime=datetime(2026, 12, 16, 12, 0, tzinfo=UTC),
+        )
+        self.assertAlmostEqual(float(block.open_price), 1.1000, places=6)
+        self.assertAlmostEqual(float(block.close_price), 1.1472, places=6)

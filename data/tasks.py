@@ -140,62 +140,76 @@ def update_realtime_5m_candles(code):
     if closed_candles:
         Candle.objects.bulk_create(closed_candles, ignore_conflicts=True)
 
-#пока сделаем для 4h базовый интервал(00:00-04:00-08:00.....)
-#потом будем фильтровать для разных инструментов, ибо например для XAUUSD нужно 01:00-05:00-09:00.....
 def update_realtime_other_candles(instrument):
     """
     Записывает в бд обновленные свечи(свыше 5min), агрегированные из 5m свечей.
     Принимает инструмент.
     """
-
     now = timezone.now()
-    #для 1h
-    start_of_1h = now.replace(minute=0, second=0, microsecond=0)
+
     aggregate_and_save_in_db_candles(
-        start_hour=start_of_1h,
-        now=now,
         instrument=instrument,
-        timeframe_for_aggregate='1h'
+        timeframe='1h',
+        delta=timedelta(hours=1),
+        now=now,
     )
 
-    #для 4h
-    hour_block = (now.hour//4)*4
-    start_of_4h = now.replace(hour=hour_block, minute=0, second=0, microsecond=0)
     aggregate_and_save_in_db_candles(
-        start_hour=start_of_4h,
-        now=now,
         instrument=instrument,
-        timeframe_for_aggregate='4h'
-    )    
+        timeframe='4h',
+        delta=timedelta(hours=4),
+        now=now,
+    )
 
-def aggregate_and_save_in_db_candles(start_hour, now, instrument, timeframe_for_aggregate):
+
+# пока сделаем для 4h базовый интервал(00:00-04:00-08:00.....)
+# потом будем фильтровать для разных инструментов, ибо например для XAUUSD нужно 01:00-05:00-09:00.....
+def _bucket_start(now, timeframe):
+    """Начало текущего бакета для таймфрейма 1h или 4h."""
+    if timeframe == '1h':
+        return now.replace(minute=0, second=0, microsecond=0)
+
+    hour_block = (now.hour // 4) * 4
+    return now.replace(hour=hour_block, minute=0, second=0, microsecond=0)
+
+
+def aggregate_and_save_in_db_candles(instrument, timeframe, delta, now):
     """
     Агрегирует и записывает реалтайм свечи в бд.
-    Принимает время начала нынешней свечи, нынешнее время, инструмент и таймфрейм в который нужно агрегировать.
+    Пересчитывает предыдущий и текущий бакет, а если последняя свеча старше
+    предыдущего бакета — все пропущенные бакеты начиная с неё.
     """
+    start = _bucket_start(now, timeframe) - delta
+
+    last_candle = Candle.objects.filter(
+        instrument=instrument,
+        timeframe=timeframe,
+    ).order_by('-datetime').first()
+    if last_candle and last_candle.datetime < start:
+        start = last_candle.datetime
 
     candles_for_aggregate = Candle.objects.filter(
         instrument=instrument,
-        timeframe = '5min',
-        datetime__gte=start_hour,
-        datetime__lte=now        
+        timeframe='5min',
+        datetime__gte=start,
+        datetime__lte=now,
     )
     if not candles_for_aggregate.exists():
         return
-    
-    aggregated_data = aggregate_candles(candles_for_aggregate, timeframe_for_aggregate)
+
+    aggregated_data = aggregate_candles(candles_for_aggregate, timeframe)
     validated_candles = validate_candles_for_db(
         candles=aggregated_data,
         code=instrument.code,
-        interval=timeframe_for_aggregate
+        interval=timeframe,
     )
 
     if validated_candles:
         Candle.objects.bulk_create(
-            validated_candles, 
-            update_conflicts=True, 
+            validated_candles,
+            update_conflicts=True,
             unique_fields=['instrument', 'timeframe', 'datetime'],
-            update_fields=['open_price', 'high_price', 'low_price', 'close_price']
+            update_fields=['open_price', 'high_price', 'low_price', 'close_price'],
         )
 #конец блока запасного источника реалтайм свечей
 
