@@ -150,24 +150,27 @@ class IndicatorLiveCandleTests(APITestCase):
             code='EURUSD', name='Euro / USD', instrument_type='FOREX'
         )
         self.base = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
+        self._create_candles('1h', timedelta(hours=1))
+
+    def _create_candles(self, timeframe, step):
         for i in range(30):
             price = Decimal('1.1000') + Decimal('0.0001') * i
             Candle.objects.create(
                 instrument=self.instrument,
-                timeframe='1h',
-                datetime=self.base - timedelta(hours=29 - i),
+                timeframe=timeframe,
+                datetime=self.base - step * (29 - i),
                 open_price=price,
                 high_price=price + Decimal('0.0005'),
                 low_price=price - Decimal('0.0005'),
                 close_price=price,
             )
 
-    def _request_rsi(self, from_dt, to_dt):
+    def _request_indicator(self, from_dt, to_dt, timeframe='1h', indicator_type='rsi', period=3):
         return self.client.get('/api/indicators/', {
             'symbol': 'EURUSD',
-            'timeframe': '1h',
-            'type': 'rsi',
-            'period': 3,
+            'timeframe': timeframe,
+            'type': indicator_type,
+            'period': period,
             'from': from_dt.strftime('%Y-%m-%d %H:%M:%S'),
             'to': to_dt.strftime('%Y-%m-%d %H:%M:%S'),
         })
@@ -183,7 +186,7 @@ class IndicatorLiveCandleTests(APITestCase):
             close=1.11,
         )
 
-        response = self._request_rsi(
+        response = self._request_indicator(
             self.base - timedelta(hours=4),
             live_dt + timedelta(hours=1),
         )
@@ -192,23 +195,65 @@ class IndicatorLiveCandleTests(APITestCase):
         self.assertEqual(response.data['points'][-1]['time'], int(live_dt.timestamp()))
 
     def test_ignores_live_candle_with_same_time(self):
-        from_dt = self.base - timedelta(hours=4)
-        to_dt = self.base
+        for timeframe, step in (
+            ('5min', timedelta(minutes=5)),
+            ('1day', timedelta(days=1)),
+        ):
+            with self.subTest(timeframe=timeframe):
+                cache.clear()
+                self._create_candles(timeframe, step)
+                from_dt = self.base - step * 4
+                to_dt = self.base
 
-        with patch('data.views.get_live_candle', return_value=None):
-            db_response = self._request_rsi(from_dt, to_dt)
+                with patch('data.views.get_live_candle', return_value=None):
+                    db_response = self._request_indicator(from_dt, to_dt, timeframe=timeframe)
 
-        live_candle = SimpleNamespace(
-            datetime=self.base,
-            open=1.10,
-            high=9.99,
-            low=1.09,
-            close=9.99,
-        )
-        with patch('data.views.get_live_candle', return_value=live_candle):
-            live_response = self._request_rsi(from_dt, to_dt)
+                live_candle = SimpleNamespace(
+                    datetime=self.base,
+                    open=1.10,
+                    high=9.99,
+                    low=1.09,
+                    close=9.99,
+                )
+                with patch('data.views.get_live_candle', return_value=live_candle):
+                    live_response = self._request_indicator(from_dt, to_dt, timeframe=timeframe)
 
-        self.assertEqual(live_response.data, db_response.data)
+                self.assertEqual(live_response.data, db_response.data)
+
+    def test_replaces_close_for_live_candle_with_same_time(self):
+        for timeframe, step in (
+            ('1h', timedelta(hours=1)),
+            ('4h', timedelta(hours=4)),
+        ):
+            with self.subTest(timeframe=timeframe):
+                cache.clear()
+                if timeframe == '4h':
+                    self._create_candles(timeframe, step)
+                from_dt = self.base - step * 4
+                to_dt = self.base
+
+                with patch('data.views.get_live_candle', return_value=None):
+                    db_response = self._request_indicator(
+                        from_dt, to_dt, timeframe=timeframe, indicator_type='sma',
+                    )
+
+                live_candle = SimpleNamespace(
+                    datetime=self.base,
+                    open=1.10,
+                    high=9.99,
+                    low=1.09,
+                    close=9.99,
+                )
+                with patch('data.views.get_live_candle', return_value=live_candle):
+                    live_response = self._request_indicator(
+                        from_dt, to_dt, timeframe=timeframe, indicator_type='sma',
+                    )
+
+                db_points = db_response.data['points']
+                live_points = live_response.data['points']
+                self.assertEqual(len(live_points), len(db_points))
+                self.assertEqual(live_points[-1]['time'], int(self.base.timestamp()))
+                self.assertNotEqual(live_points[-1]['sma'], db_points[-1]['sma'])
 
     @patch('data.views.get_live_candle')
     def test_ignores_live_candle_outside_requested_range(self, mock_get_live_candle):
@@ -221,7 +266,7 @@ class IndicatorLiveCandleTests(APITestCase):
             close=1.11,
         )
 
-        response = self._request_rsi(
+        response = self._request_indicator(
             self.base - timedelta(hours=4),
             self.base,
         )
@@ -231,7 +276,7 @@ class IndicatorLiveCandleTests(APITestCase):
 
     @patch('data.views.redis_client.get', side_effect=redis.ConnectionError('redis down'))
     def test_falls_back_to_db_when_redis_unavailable(self, mock_get):
-        response = self._request_rsi(
+        response = self._request_indicator(
             self.base - timedelta(hours=4),
             self.base,
         )
