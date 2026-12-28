@@ -357,12 +357,17 @@ class IndicatorView(DateParseMixin, APIView):
             datetime__gte=from_dt
             ).order_by('datetime'))
 
-        if (live_candle and from_dt <= live_candle.datetime <= to_dt
-                and (not main_candles or live_candle.datetime > main_candles[-1].datetime)):
-            main_candles.append(SimpleNamespace(
-                datetime=live_candle.datetime,
-                close_price=live_candle.close,
-            ))
+        if live_candle and from_dt <= live_candle.datetime <= to_dt:
+            if not main_candles or live_candle.datetime > main_candles[-1].datetime:
+                main_candles.append(SimpleNamespace(
+                    datetime=live_candle.datetime,
+                    close_price=live_candle.close,
+                ))
+            elif live_candle.datetime == main_candles[-1].datetime and timeframe in ('1h', '4h'):
+                main_candles[-1] = SimpleNamespace(
+                    datetime=live_candle.datetime,
+                    close_price=live_candle.close,
+                )
 
         count_main_candles = len(main_candles)
 
