@@ -9,6 +9,7 @@ import { createDrawingLayer } from './drawings.js';
 const DEFAULT_SYMBOL = 'EURUSD';
 const DEFAULT_TIMEFRAME = '1h';
 const WS_RECONNECT_DELAY = 3000;
+const INDICATOR_REFRESH_DELAY = 500;
 
 const state = {
     symbol: DEFAULT_SYMBOL,
@@ -37,6 +38,10 @@ let isLoadingHistory = false;
 let hasMoreHistory = true;
 let currentHistoryToDate = null;
 let lastIndicatorUpdate = 0;
+let indicatorRefreshTimer = null;
+let indicatorsRefreshing = false;
+let indicatorRefreshQueued = false;
+const indicatorRequestIds = {};
 
 // ==========================================
 // 2. ВРЕМЯ
@@ -219,6 +224,7 @@ function connectCandleWebSocket() {
 
             candleSeries.update(formattedCandle);
             lastBarTime = formattedCandle.time;
+            scheduleIndicatorUpdate();
         } catch (e) {
             console.error("Ошибка обработки WebSocket-сообщения:", e, event.data);
         }
@@ -257,6 +263,7 @@ function getDateRange(timeframe) {
 async function updateChart() {
     const myId = ++loadId;
     closeCandleWebSocket();
+    resetIndicatorRefresh();
 
     const symbol = state.symbol;
     const timeframe = state.timeframe;
@@ -429,6 +436,9 @@ async function updateIndicator(type) {
     const seriesByName = SERIES_MAP[type];
     const config = state.indicators[type];
 
+    const requestId = (indicatorRequestIds[type] || 0) + 1;
+    indicatorRequestIds[type] = requestId;
+
     if (!config.enabled) {
         Object.values(seriesByName).forEach((series) => series.setData([]));
         return;
@@ -439,7 +449,8 @@ async function updateIndicator(type) {
         let fromDate, toDate;
         if (allCandles.length > 0) {
             const first = new Date(allCandles[0].time * 1000);
-            const last = new Date(allCandles[allCandles.length - 1].time * 1000);
+            const lastTime = Math.max(allCandles[allCandles.length - 1].time, lastBarTime);
+            const last = new Date(lastTime * 1000);
             fromDate = first.toISOString().split('T')[0];
             toDate = last.toISOString().split('T')[0] + ' 23:59:59';
         } else {
@@ -450,7 +461,7 @@ async function updateIndicator(type) {
 
         const params = type === 'macd' ? {} : { period: config.period };
         const data = await fetchIndicator(state.symbol, state.timeframe, type, params, fromDate, toDate);
-        if (myId !== loadId) return;
+        if (myId !== loadId || indicatorRequestIds[type] !== requestId) return;
 
         for (const line of data.lines) {
             const points = data.points.filter((point) => point[line] !== null);
@@ -472,8 +483,45 @@ async function updateIndicator(type) {
     }
 }
 
+function scheduleIndicatorUpdate() {
+    if (indicatorRefreshTimer !== null) return;
+    if (!Object.values(state.indicators).some((config) => config.enabled)) return;
+
+    indicatorRefreshTimer = setTimeout(() => {
+        indicatorRefreshTimer = null;
+        refreshIndicatorsOnTick();
+    }, INDICATOR_REFRESH_DELAY);
+}
+
+async function refreshIndicatorsOnTick() {
+    if (indicatorsRefreshing) {
+        indicatorRefreshQueued = true;
+        return;
+    }
+
+    indicatorsRefreshing = true;
+    try {
+        await updateAllActiveIndicators();
+    } finally {
+        indicatorsRefreshing = false;
+        if (indicatorRefreshQueued) {
+            indicatorRefreshQueued = false;
+            scheduleIndicatorUpdate();
+        }
+    }
+}
+
+function resetIndicatorRefresh() {
+    if (indicatorRefreshTimer !== null) {
+        clearTimeout(indicatorRefreshTimer);
+        indicatorRefreshTimer = null;
+    }
+    indicatorRefreshQueued = false;
+}
+
 async function updateAllActiveIndicators() {
     for (const type of ['rsi', 'ema', 'sma', 'bollinger', 'macd']) {
+        if (!state.indicators[type].enabled) continue;
         await updateIndicator(type);
     }
 }
